@@ -13,6 +13,10 @@
 - 由于作者精力有限，**本项目采用“自用驱动、按需更新”的佛系维护模式，不承诺定期迭代，也不提供一对一技术支持**。
 - 非常欢迎学术界同行按自己的研读习惯 **Fork 仓库并自由修改、增删功能**；本项目采用 **GNU AGPL-3.0** 协议，如果你对平台做了实用改进并对外分享或部署，请将修改后的源码以相同协议开源共享，供更多同行在研究与教学中使用。
 
+<img width="2513" height="1275" alt="6bbd5400-8e9e-4c2b-85cf-97980d9c0461" src="https://github.com/user-attachments/assets/dd33fa68-702e-472f-a0d1-77f89a03a907" />
+<img width="2501" height="1279" alt="d8417b07-be4b-47ba-9a30-34f9198ab684" src="https://github.com/user-attachments/assets/e4f7cd7e-2ba2-493c-b42c-545ad4de298e" />
+<img width="2512" height="1275" alt="6607c4d3-692d-4f6b-8428-657298441bf6" src="https://github.com/user-attachments/assets/bb68ebe3-f8da-418d-a565-1340dbcb9fd2" />
+
 ---
 
 ### 核心特点与相对优势
