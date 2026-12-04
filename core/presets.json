@@ -1,0 +1,371 @@
+{
+  "providers": [
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "api_type": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "enabled": true,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "gpt-4o",
+          "name": "GPT-4o",
+          "vision": true
+        },
+        {
+          "id": "gpt-4.1",
+          "name": "GPT-4.1",
+          "vision": true
+        },
+        {
+          "id": "gpt-4o-mini",
+          "name": "GPT-4o Mini",
+          "vision": true
+        },
+        {
+          "id": "o3-mini",
+          "name": "o3-mini",
+          "vision": false
+        }
+      ]
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic (Claude)",
+      "api_type": "anthropic",
+      "base_url": "https://api.anthropic.com",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "claude-sonnet-4-20250514",
+          "name": "Claude Sonnet 4",
+          "vision": true
+        },
+        {
+          "id": "claude-3-7-sonnet-20250219",
+          "name": "Claude 3.7 Sonnet",
+          "vision": true
+        },
+        {
+          "id": "claude-3-5-sonnet-20241022",
+          "name": "Claude 3.5 Sonnet",
+          "vision": true
+        },
+        {
+          "id": "claude-3-5-haiku-20241022",
+          "name": "Claude 3.5 Haiku",
+          "vision": true
+        }
+      ]
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "api_type": "gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "gemini-2.5-pro",
+          "name": "Gemini 2.5 Pro",
+          "vision": true
+        },
+        {
+          "id": "gemini-2.5-flash",
+          "name": "Gemini 2.5 Flash",
+          "vision": true
+        },
+        {
+          "id": "gemini-2.0-flash",
+          "name": "Gemini 2.0 Flash",
+          "vision": true
+        }
+      ]
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "api_type": "openai",
+      "base_url": "https://api.deepseek.com/v1",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "deepseek-chat",
+          "name": "DeepSeek-V3 (Chat)",
+          "vision": false
+        },
+        {
+          "id": "deepseek-reasoner",
+          "name": "DeepSeek-R1 (Reasoner)",
+          "vision": false
+        }
+      ]
+    },
+    {
+      "id": "dashscope",
+      "name": "阿里云百炼 (Qwen)",
+      "api_type": "openai",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "qwen-vl-max-latest",
+          "name": "Qwen-VL-Max",
+          "vision": true
+        },
+        {
+          "id": "qwen-vl-plus-latest",
+          "name": "Qwen-VL-Plus",
+          "vision": true
+        },
+        {
+          "id": "qwen-max",
+          "name": "Qwen-Max",
+          "vision": false
+        },
+        {
+          "id": "qwen-plus",
+          "name": "Qwen-Plus",
+          "vision": false
+        }
+      ]
+    },
+    {
+      "id": "siliconflow",
+      "name": "硅基流动 (SiliconFlow)",
+      "api_type": "openai",
+      "base_url": "https://api.siliconflow.cn/v1",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "Qwen/Qwen2.5-VL-72B-Instruct",
+          "name": "Qwen2.5-VL-72B",
+          "vision": true
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3",
+          "name": "DeepSeek-V3",
+          "vision": false
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-R1",
+          "name": "DeepSeek-R1",
+          "vision": false
+        }
+      ]
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "api_type": "openai",
+      "base_url": "https://openrouter.ai/api/v1",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "anthropic/claude-sonnet-4",
+          "name": "Claude Sonnet 4",
+          "vision": true
+        },
+        {
+          "id": "google/gemini-2.5-pro",
+          "name": "Gemini 2.5 Pro",
+          "vision": true
+        },
+        {
+          "id": "openai/gpt-4o",
+          "name": "GPT-4o",
+          "vision": true
+        },
+        {
+          "id": "qwen/qwen2.5-vl-72b-instruct",
+          "name": "Qwen 2.5 VL 72B",
+          "vision": true
+        }
+      ]
+    },
+    {
+      "id": "zhipu",
+      "name": "智谱 AI (GLM)",
+      "api_type": "openai",
+      "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "glm-4v-plus",
+          "name": "GLM-4V-Plus",
+          "vision": true
+        },
+        {
+          "id": "glm-4-plus",
+          "name": "GLM-4-Plus",
+          "vision": false
+        }
+      ]
+    },
+    {
+      "id": "volcengine",
+      "name": "火山方舟 (豆包)",
+      "api_type": "openai",
+      "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "doubao-1-5-vision-pro-32k-250115",
+          "name": "Doubao 1.5 Vision Pro",
+          "vision": true
+        },
+        {
+          "id": "doubao-1-5-pro-32k-250115",
+          "name": "Doubao 1.5 Pro",
+          "vision": false
+        }
+      ]
+    },
+    {
+      "id": "paddleocr",
+      "name": "飞桨 PaddleOCR API",
+      "api_type": "paddleocr",
+      "base_url": "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "PaddleOCR-VL-1.6",
+          "name": "PaddleOCR-VL-1.6 (最新文档解析)",
+          "vision": true
+        },
+        {
+          "id": "PP-OCRv6",
+          "name": "PP-OCRv6 (最新通用识别)",
+          "vision": true
+        },
+        {
+          "id": "PaddleOCR-VL-1.5",
+          "name": "PaddleOCR-VL-1.5",
+          "vision": true
+        },
+        {
+          "id": "PaddleOCR-VL",
+          "name": "PaddleOCR-VL",
+          "vision": true
+        },
+        {
+          "id": "PP-StructureV3",
+          "name": "PP-StructureV3 (版面解析)",
+          "vision": true
+        },
+        {
+          "id": "PP-OCRv5",
+          "name": "PP-OCRv5",
+          "vision": true
+        }
+      ]
+    },
+    {
+      "id": "mineru",
+      "name": "MinerU 云端 API",
+      "api_type": "mineru",
+      "base_url": "https://mineru.net",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "vlm",
+          "name": "MinerU VLM (复杂排版/公式表格推荐)",
+          "vision": true
+        },
+        {
+          "id": "pipeline",
+          "name": "MinerU Pipeline (高速印刷版面解析)",
+          "vision": true
+        }
+      ]
+    },
+    {
+      "id": "mineru_local",
+      "name": "MinerU 本地 / 局域网",
+      "api_type": "mineru",
+      "base_url": "http://localhost:8003/v1/file_parse",
+      "proxy_mode": "direct",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "auto",
+          "name": "自动选档 (推荐 · 由服务端决定)",
+          "vision": true
+        },
+        {
+          "id": "standard",
+          "name": "Standard (标准 VLM · 表格强项)",
+          "vision": true
+        },
+        {
+          "id": "advanced",
+          "name": "Advanced (高级 VLM · 精细标题/图像)",
+          "vision": true
+        },
+        {
+          "id": "basic",
+          "name": "Basic (轻量小模型 · 快速)",
+          "vision": true
+        },
+        {
+          "id": "flash",
+          "name": "Flash (极速文本提取)",
+          "vision": true
+        }
+      ]
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama (本地模型)",
+      "api_type": "openai",
+      "base_url": "http://localhost:11434/v1",
+      "enabled": false,
+      "is_custom": false,
+      "models": [
+        {
+          "id": "qwen2.5vl:7b",
+          "name": "Qwen2.5-VL 7B",
+          "vision": true
+        },
+        {
+          "id": "llama3.2-vision",
+          "name": "Llama 3.2 Vision",
+          "vision": true
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "app_name": "史师傅厨房",
+    "app_subtitle": "AI 史料研读工作台",
+    "ui_theme": "blue",
+    "ocr_provider_id": "openai",
+    "ocr_model_id": "gpt-4o",
+    "translate_provider_id": "openai",
+    "translate_model_id": "gpt-4o",
+    "proxy_mode": "auto",
+    "custom_proxy": "",
+    "verify_ssl": "true",
+    "obsidian_vault_path": "",
+    "obsidian_subfolder": "DocuLabSources",
+    "obsidian_template": "table",
+    "obsidian_copy_image": "true",
+    "obsidian_append_mode": "true",
+    "obsidian_custom_note_name": "",
+    "default_target_lang": "简体中文",
+    "obsidian_notes_only": "false",
+    "obsidian_attachments_dir": "attachments"
+  }
+}

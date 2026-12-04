@@ -1,0 +1,1057 @@
+"""
+DocuLab v2.7 — Cross-Platform Local HTTP Server & REST API.
+Zero third-party dependencies. Works identically on macOS and Windows.
+"""
+
+import base64
+import json
+import mimetypes
+import os
+import platform
+import threading
+import time
+import urllib.parse
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+from core import citation_formatter, llm_client, obsidian_exporter, storage
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "web"
+APP_VERSION = "3.5.3"
+RELEASE_DATE = "2026-12-03"
+DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
+_STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}
+_SERVICE_ACTIVE = True
+_CLEAN_PROGRESS: Dict[str, Dict[str, Any]] = {}
+_CLEAN_PROGRESS_LOCK = threading.Lock()
+
+
+def preload_static() -> None:
+    _STATIC_CACHE.clear()
+    if not STATIC_DIR.is_dir():
+        return
+    for p in STATIC_DIR.rglob("*"):
+        if p.is_file():
+            rel = p.relative_to(STATIC_DIR).as_posix()
+            mime, _ = mimetypes.guess_type(str(p))
+            if rel.endswith(".js"):
+                mime = "application/javascript; charset=utf-8"
+            elif rel.endswith(".css"):
+                mime = "text/css; charset=utf-8"
+            elif rel.endswith(".html"):
+                mime = "text/html; charset=utf-8"
+            elif rel.endswith(".svg"):
+                mime = "image/svg+xml"
+            _STATIC_CACHE[rel] = (p.read_bytes(), mime or "application/octet-stream")
+
+
+def _get_net_opts(override: Optional[Dict[str, Any]] = None, provider: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    s = storage.get_settings()
+    opts = {
+        "proxy_mode": s.get("proxy_mode", "auto"),
+        "custom_proxy": s.get("custom_proxy", ""),
+        "verify_ssl": s.get("verify_ssl", "true"),
+    }
+    if override:
+        for k in ("proxy_mode", "custom_proxy", "verify_ssl"):
+            if k in override and override[k] is not None:
+                opts[k] = override[k]
+    if provider:
+        pm = str(provider.get("proxy_mode") or "inherit").strip().lower()
+        if pm in ("auto", "direct", "custom"):
+            opts["proxy_mode"] = pm
+            opts["custom_proxy"] = str(provider.get("custom_proxy") or "").strip() if pm == "custom" else ""
+    return opts
+
+
+def _resolve_provider_model(task_kind: str, body: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
+    settings = storage.get_settings()
+    key_p = "ocr_provider_id" if task_kind == "ocr" else "translate_provider_id"
+    key_m = "ocr_model_id" if task_kind == "ocr" else "translate_model_id"
+    pid = body.get("provider_id") or settings.get(key_p)
+    mid = body.get("model_id") or settings.get(key_m)
+    prov = storage.get_provider(pid) if pid else None
+
+    def _ready(p_obj: Optional[Dict[str, Any]]) -> bool:
+        if not p_obj:
+            return False
+        if task_kind != "ocr" and p_obj.get("api_type") in ("paddleocr", "mineru"):
+            return False
+        if p_obj.get("id") == "ollama":
+            return bool(p_obj.get("enabled"))
+        if p_obj.get("api_type") == "mineru" and "mineru.net" not in (p_obj.get("base_url") or "").lower():
+            return bool(p_obj.get("enabled") and (p_obj.get("base_url") or "").strip())
+        return bool((p_obj.get("api_key") or "").strip())
+
+    if _ready(prov):
+        if not mid and prov.get("models"):
+            if task_kind == "ocr":
+                vm = [m for m in prov["models"] if m.get("vision")]
+                mid = (vm[0] if vm else prov["models"][0])["id"]
+            else:
+                mid = prov["models"][0]["id"]
+        return prov, mid or ""
+
+    # Smart fallback: pick first configured provider
+    cands = [p for p in storage.list_providers() if _ready(p)]
+    cands.sort(key=lambda p: (0 if p.get("enabled") else 1))
+    if not cands:
+        return None, ""
+    chosen = cands[0]
+    if task_kind == "ocr":
+        vprovs = [p for p in cands if any(m.get("vision") for m in p.get("models", []))]
+        if vprovs:
+            chosen = vprovs[0]
+        vmods = [m for m in chosen.get("models", []) if m.get("vision")]
+        chosen_mid = (vmods[0] if vmods else (chosen["models"][0] if chosen.get("models") else {"id": ""}))["id"]
+    else:
+        chosen_mid = chosen["models"][0]["id"] if chosen.get("models") else ""
+
+    if chosen_mid:
+        storage.update_settings({key_p: chosen["id"], key_m: chosen_mid})
+    return chosen, chosen_mid
+
+
+def _apply_auto_bib(doc_id: str, text: str, force: bool = False) -> Tuple[Optional[Dict[str, Any]], str]:
+    doc = storage.get_document(doc_id)
+    if not doc:
+        return None, ""
+    bib, method = citation_formatter.auto_enrich_bib_from_text(text, doc, net_opts=_get_net_opts(), force=force)
+    if not bib:
+        return None, ""
+    updates: Dict[str, Any] = {"bib": bib}
+    if bib.get("year") and not (doc.get("era") or "").strip():
+        updates["era"] = bib["year"]
+    std_title = citation_formatter.format_standardized_doc_title(bib)
+    if std_title:
+        updates["title"] = std_title
+    updated = storage.update_document(doc_id, updates)
+    return updated, method
+
+
+def _spawn_auto_bib(doc_id: str, text: str) -> None:
+    if not text or not doc_id:
+        return
+    def _worker() -> None:
+        try:
+            _apply_auto_bib(doc_id, text, force=False)
+        except Exception:
+            pass
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+class DocuLabHandler(BaseHTTPRequestHandler):
+    server_version = f"DocuLab/{APP_VERSION}"
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        print(f"[DocuLab] {self.address_string()} - {fmt % args}", flush=True)
+
+    def _send_json(self, data: Any, status: int = 200) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(self, data: bytes, content_type: str, status: int = 200, filename: Optional[str] = None, no_cache: bool = False) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        if no_cache:
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        if filename:
+            enc = urllib.parse.quote(filename)
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{enc}")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json(self) -> Dict[str, Any]:
+        ln = int(self.headers.get("Content-Length", "0") or "0")
+        if ln <= 0:
+            return {}
+        return json.loads(self.rfile.read(ln).decode("utf-8"))
+
+    def _serve_static(self, rel_path: str) -> None:
+        clean = rel_path.lstrip("/") or "index.html"
+        if not _STATIC_CACHE:
+            preload_static()
+        entry = _STATIC_CACHE.get(clean) or _STATIC_CACHE.get("index.html")
+        if entry:
+            self._send_bytes(entry[0], entry[1], no_cache=True)
+            return
+        self._send_json({"error": "Static asset not found"}, 404)
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        try:
+            if path == "/api/health":
+                return self._send_json({
+                    "ok": True,
+                    "active": _SERVICE_ACTIVE,
+                    "app": "DocuLab",
+                    "version": APP_VERSION,
+                    "release_date": RELEASE_DATE,
+                    "developer": DEVELOPER_CREDIT,
+                    "os": platform.system(),
+                    "data_dir": str(storage.DATA_DIR),
+                })
+
+            if path == "/api/ai/clean-progress":
+                jk = (qs.get("job_key", [""])[0] or "").strip()
+                with _CLEAN_PROGRESS_LOCK:
+                    info = dict(_CLEAN_PROGRESS.get(jk) or {"stage": "", "pct": 0, "detail": ""})
+                return self._send_json(info)
+
+            if path == "/api/providers":
+                return self._send_json({"providers": storage.list_providers()})
+
+            if path == "/api/settings":
+                return self._send_json({"settings": storage.get_settings()})
+
+            if path == "/api/brand-logo":
+                for ext, ctype in ((".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".webp", "image/webp"), (".svg", "image/svg+xml")):
+                    custom_p = storage.UPLOADS_DIR / f"brand_logo{ext}"
+                    if custom_p.exists():
+                        return self._send_bytes(custom_p.read_bytes(), ctype, no_cache=True)
+                return self._serve_static("logo.svg")
+
+            if path == "/api/projects":
+                return self._send_json({"projects": storage.list_projects()})
+
+            if path.startswith("/api/projects/") and path.endswith("/processed"):
+                pid = path.split("/")[3]
+                return self._send_json({"documents": storage.list_project_processed_documents(pid)})
+            if path.startswith("/api/projects/") and path.endswith("/entities"):
+                pid = path.split("/")[3]
+                return self._send_json(storage.get_project_entities(pid))
+            if path.startswith("/api/projects/") and path.endswith("/notes"):
+                pid = path.split("/")[3]
+                return self._send_json(storage.get_project_notes(pid))
+
+            if path.startswith("/api/projects/") and path.endswith("/bibliography"):
+                pid = path.split("/")[3]
+                style = (qs.get("style", ["lishi"])[0] or "lishi").strip().lower()
+                proj = storage.get_project(pid)
+                if not proj:
+                    return self._send_json({"error": "项目不存在"}, 404)
+                docs = storage.list_documents(pid)
+                entries = []
+                for d in docs:
+                    bib = citation_formatter.normalize_bib(d.get("bib"), d)
+                    if style == "chicago":
+                        formatted = citation_formatter.format_chicago_bibliography(bib)
+                    else:
+                        formatted = citation_formatter.format_lishi_bibliography(bib)
+                    entries.append({
+                        "doc_id": d["id"],
+                        "title": d["title"],
+                        "category": bib.get("category", "archive"),
+                        "bib": bib,
+                        "formatted": formatted,
+                    })
+                grouped = {"book": [], "article": [], "archive": [], "visual": []}
+                for e in entries:
+                    cat = e["category"] if e["category"] in grouped else "archive"
+                    grouped[cat].append(e["formatted"])
+                sections = []
+                labels = (("book", "一、专著与书籍"), ("article", "二、期刊论文与文章"), ("archive", "三、原始档案与手稿"), ("visual", "四、历史图像资料"))
+                if style == "chicago":
+                    labels = (("book", "Books"), ("article", "Articles"), ("archive", "Archival & Primary Sources"), ("visual", "Visual Materials"))
+                for k, lbl in labels:
+                    if grouped[k]:
+                        sections.append(f"### {lbl}\n" + "\n".join(f"- {x}" for x in grouped[k]))
+                full_text = "\n\n".join(sections) if sections else "（当前项目尚无文献条目）"
+                return self._send_json({"style": style, "project_name": proj["name"], "entries": entries, "text": full_text})
+
+            if path == "/api/search":
+                q = qs.get("q", [""])[0]
+                pid = qs.get("project_id", [None])[0]
+                return self._send_json({"results": storage.search_local_knowledge(q, pid)})
+
+            if path.startswith("/api/projects/") and path.endswith("/export"):
+                pid = path.split("/")[3]
+                fmt = qs.get("format", ["markdown"])[0].lower()
+                tpl = qs.get("template", ["table"])[0]
+                proj = storage.get_project(pid)
+                if not proj:
+                    return self._send_json({"error": "项目不存在"}, 404)
+                docs = storage.list_documents(pid)
+                safe = obsidian_exporter.sanitize_filename(proj["name"])
+                if fmt == "bibtex":
+                    bib_txt = obsidian_exporter.generate_project_bibtex(docs)
+                    return self._send_bytes(bib_txt.encode("utf-8"), "application/x-bibtex; charset=utf-8", filename=f"{safe}_书目.bib")
+                if fmt == "ris":
+                    ris_txt = obsidian_exporter.generate_project_ris(docs)
+                    return self._send_bytes(ris_txt.encode("utf-8"), "application/x-research-info-systems; charset=utf-8", filename=f"{safe}_书目.ris")
+                md = obsidian_exporter.generate_project_bundle_markdown(proj, docs, template=tpl)
+                return self._send_bytes(md.encode("utf-8"), "text/markdown; charset=utf-8", filename=f"{safe}_双语对照汇编.md")
+
+            if path == "/api/documents":
+                return self._send_json({"documents": storage.list_documents(qs.get("project_id", [None])[0])})
+
+            if path.startswith("/api/documents/") and path.endswith("/file"):
+                doc_id = path.split("/")[3]
+                doc = storage.get_document(doc_id)
+                if not doc or not doc.get("file_path") or not os.path.exists(doc["file_path"]):
+                    return self._send_json({"error": "原件文件不存在"}, 404)
+                mime = doc.get("mime_type") or mimetypes.guess_type(doc["file_path"])[0] or "application/octet-stream"
+                return self._send_bytes(Path(doc["file_path"]).read_bytes(), mime)
+
+            if path.startswith("/api/documents/") and path.endswith("/export"):
+                doc_id = path.split("/")[3]
+                fmt = qs.get("format", ["markdown"])[0]
+                tpl = qs.get("template", ["table"])[0]
+                doc = storage.get_document(doc_id)
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                safe = obsidian_exporter.sanitize_filename(doc["title"])
+                if fmt == "html":
+                    return self._send_bytes(obsidian_exporter.generate_parallel_html(doc, proj).encode("utf-8"), "text/html; charset=utf-8", filename=f"{safe}.html")
+                if fmt == "csv":
+                    return self._send_bytes(("\ufeff" + obsidian_exporter.generate_segments_csv(doc)).encode("utf-8"), "text/csv; charset=utf-8", filename=f"{safe}.csv")
+                if fmt == "json":
+                    return self._send_bytes(json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8"), "application/json; charset=utf-8", filename=f"{safe}.json")
+                md = obsidian_exporter.generate_obsidian_markdown(doc, proj, template=tpl)
+                return self._send_bytes(md.encode("utf-8"), "text/markdown; charset=utf-8", filename=f"{safe}.md")
+
+            if path.startswith("/api/documents/"):
+                doc = storage.get_document(path.split("/")[3])
+                return self._send_json({"document": doc}) if doc else self._send_json({"error": "文献不存在"}, 404)
+
+            if not path.startswith("/api/"):
+                return self._serve_static(path)
+
+            self._send_json({"error": "Not found"}, 404)
+        except Exception as e:
+            self._send_json({"error": str(e)}, 500)
+
+    def do_POST(self) -> None:
+        global _SERVICE_ACTIVE
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            body = self._read_json()
+
+            if path == "/api/service/stop":
+                _SERVICE_ACTIVE = False
+                return self._send_json({"ok": True, "active": False, "message": "本地服务已暂停，点击「启动服务」即可随时恢复"})
+
+            if path == "/api/service/start":
+                storage.init_db()
+                preload_static()
+                _SERVICE_ACTIVE = True
+                return self._send_json({"ok": True, "active": True, "message": "本地服务已启动并就绪"})
+
+            if path == "/api/shutdown":
+                self._send_json({"ok": True, "message": "本地进程正在关闭"})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+
+            if not _SERVICE_ACTIVE and path.startswith("/api/ai/"):
+                return self._send_json({"error": "本地服务当前已停止，请先点击左下角「▶ 启动服务」后再运行 AI 任务。"}, 503)
+
+            # ---- Providers ----
+            if path == "/api/providers":
+                return self._send_json({"provider": storage.save_provider(body)})
+
+            if path == "/api/providers/test":
+                prov = body.get("provider") or storage.get_provider(body.get("provider_id", ""))
+                if not prov:
+                    return self._send_json({"error": "未找到服务商配置"}, 404)
+                model_id = (body.get("model_id") or "").strip() or (prov["models"][0]["id"] if prov.get("models") else "")
+                if not model_id:
+                    return self._send_json({"ok": False, "message": "请先选择或输入一个用于测试的模型 ID"}, 200)
+                res = llm_client.test_connection(prov, model_id, net_opts=_get_net_opts(body.get("net_opts"), provider=prov))
+                return self._send_json(res)
+
+            if path == "/api/providers/fetch-models":
+                prov = body.get("provider") or storage.get_provider(body.get("provider_id", ""))
+                if not prov:
+                    return self._send_json({"error": "未找到服务商配置"}, 404)
+                models = llm_client.fetch_remote_models(prov, net_opts=_get_net_opts(body.get("net_opts"), provider=prov))
+                return self._send_json({"models": models})
+
+            # ---- Settings & Projects ----
+            if path == "/api/settings":
+                return self._send_json({"settings": storage.update_settings(body)})
+
+            if path == "/api/brand-logo":
+                img_b64 = (body.get("image_b64") or "").strip()
+                mime = (body.get("mime_type") or "image/png").lower()
+                if not img_b64:
+                    return self._send_json({"error": "未收到头像图片数据"}, 400)
+                ext = ".jpg" if ("jpeg" in mime or "jpg" in mime) else (".webp" if "webp" in mime else (".svg" if "svg" in mime else ".png"))
+                storage.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+                for old_ext in (".png", ".jpg", ".jpeg", ".webp", ".svg"):
+                    old_p = storage.UPLOADS_DIR / f"brand_logo{old_ext}"
+                    if old_p.exists():
+                        try:
+                            old_p.unlink()
+                        except OSError:
+                            pass
+                (storage.UPLOADS_DIR / f"brand_logo{ext}").write_bytes(base64.b64decode(img_b64))
+                return self._send_json({"ok": True})
+
+            if path == "/api/projects":
+                return self._send_json({"project": storage.create_project(body)})
+
+            # ---- Documents ----
+            if path == "/api/documents":
+                file_relpath = ""
+                filename = body.get("filename", "")
+                mime_type = body.get("mime_type", "")
+                file_b64 = body.get("file_b64", "")
+                segments = body.get("segments", [])
+
+                if file_b64:
+                    raw_bytes = base64.b64decode(file_b64)
+                    ext = Path(filename).suffix.lower() or (mimetypes.guess_extension(mime_type) or ".bin")
+                    storage.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+                    stored_name = f"{uuid.uuid4().hex[:12]}{ext}"
+                    (storage.UPLOADS_DIR / stored_name).write_bytes(raw_bytes)
+                    file_relpath = stored_name
+
+                    auto_sniff_text = filename
+                    if mime_type.startswith("text/") or ext in (".txt", ".md"):
+                        txt = raw_bytes.decode("utf-8", errors="replace").strip()
+                        auto_sniff_text = txt[:8000]
+                        paras = [p.strip() for p in txt.split("\n\n") if p.strip()]
+                        segments = [
+                            {"id": f"seg_{i+1}", "original": p, "translation": "", "note": "", "confidence": "high"}
+                            for i, p in enumerate(paras)
+                        ]
+                    elif ext == ".pdf" or "pdf" in mime_type.lower():
+                        pdf_ids = citation_formatter.extract_text_identifiers_from_pdf_bytes(raw_bytes)
+                        if pdf_ids:
+                            auto_sniff_text = f"{filename}\n{pdf_ids}"
+                else:
+                    auto_sniff_text = ""
+
+                doc = storage.create_document({
+                    "project_id": body["project_id"],
+                    "title": body.get("title") or (Path(filename).stem if filename else "新建文献"),
+                    "filename": filename,
+                    "file_relpath": file_relpath,
+                    "mime_type": mime_type,
+                    "doc_type": body.get("doc_type", "handwritten"),
+                    "source_lang": body.get("source_lang", "自动识别"),
+                    "target_lang": body.get("target_lang", "简体中文"),
+                    "era": body.get("era", ""),
+                    "source_citation": body.get("source_citation", ""),
+                    "segments": segments,
+                })
+                if auto_sniff_text:
+                    _spawn_auto_bib(doc["id"], auto_sniff_text)
+                return self._send_json({"document": doc})
+
+            # ---- AI Processing ----
+            if path == "/api/ai/ocr":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                prov, mid = _resolve_provider_model("ocr", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置任何有效 API Key，请前往左侧「模型服务设置」填写并测试连接。"}, 400)
+
+                image_b64 = body.get("image_b64")
+                image_mime = body.get("image_mime") or doc.get("mime_type") or "image/jpeg"
+                if not image_b64:
+                    if not doc.get("file_path") or not os.path.exists(doc["file_path"]):
+                        return self._send_json({"error": "当前文献没有可识别的图像原件"}, 400)
+                    image_b64 = base64.b64encode(Path(doc["file_path"]).read_bytes()).decode("ascii")
+
+                used_model_label = f"{prov['name']} / {mid}"
+                if prov.get("api_type") in ("paddleocr", "mineru"):
+                    if prov.get("api_type") == "mineru":
+                        result = llm_client.run_mineru_extract(
+                            provider=prov,
+                            image_b64=image_b64,
+                            model_id=mid,
+                            image_mime=image_mime,
+                            net_opts=_get_net_opts(provider=prov),
+                        )
+                        used_model_label = f"{prov['name']} ({mid or 'vlm'})"
+                    else:
+                        result = llm_client.run_paddleocr_extract(
+                            provider=prov,
+                            image_b64=image_b64,
+                            model_id=mid,
+                            image_mime=image_mime,
+                            net_opts=_get_net_opts(provider=prov),
+                        )
+                        used_model_label = f"{prov['name']} ({mid or 'PaddleOCR'})"
+                    if bool(body.get("include_translation", True)) and result.get("segments"):
+                        tr_prov, tr_mid = _resolve_provider_model("translate", {})
+                        if not tr_prov:
+                            raise RuntimeError(f"{prov['name']} 已完成文字识别，但尚未配置用于翻译的大模型 API Key，请前往「模型服务设置」配置默认翻译模型。")
+                        tr_res = llm_client.run_parallel_translation(
+                            provider=tr_prov,
+                            model_id=tr_mid,
+                            segments=result["segments"],
+                            source_lang=body.get("source_lang", doc["source_lang"]),
+                            target_lang=body.get("target_lang", doc["target_lang"]),
+                            project=proj,
+                            style=body.get("style", "academic"),
+                            deep_polish=True,
+                            prev_context=body.get("prev_context", ""),
+                            net_opts=_get_net_opts(provider=tr_prov),
+                        )
+                        result["segments"] = tr_res["segments"]
+                        result["summary"] = tr_res.get("summary") or result.get("summary", "")
+                        used_model_label = f"{prov['name']} → {tr_prov['name']} / {tr_mid}"
+                else:
+                    result = llm_client.run_ocr_and_optional_translate(
+                        provider=prov,
+                        model_id=mid,
+                        image_b64=image_b64,
+                        image_mime=image_mime,
+                        doc_type=body.get("doc_type", doc["doc_type"]),
+                        source_lang=body.get("source_lang", doc["source_lang"]),
+                        target_lang=body.get("target_lang", doc["target_lang"]),
+                        include_translation=bool(body.get("include_translation", True)),
+                        style=body.get("style", "academic"),
+                        project=proj,
+                        custom_instruction=body.get("custom_instruction", ""),
+                        net_opts=_get_net_opts(provider=prov),
+                    )
+                src_ref = (body.get("source_ref") or doc.get("filename") or doc.get("title") or "").strip()
+                pdf_page = body.get("pdf_page")
+                try:
+                    pdf_page = int(pdf_page) if pdf_page is not None and str(pdf_page).strip() != "" else None
+                except Exception:
+                    pdf_page = None
+                new_segs = result["segments"]
+                for seg in new_segs:
+                    seg["source_ref"] = src_ref
+                    if pdf_page is not None:
+                        seg["pdf_page"] = pdf_page
+                    seg.setdefault("user_note", "")
+                active_index = 0
+                if bool(body.get("append", False)) and doc.get("segments"):
+                    existing_segs = list(doc["segments"])
+                    # If re-OCRing the exact same page (same source_ref or pdf_page), replace in place & keep user_note
+                    same_idx = [
+                        i for i, s in enumerate(existing_segs)
+                        if (pdf_page is not None and s.get("pdf_page") == pdf_page) or (src_ref and s.get("source_ref") == src_ref)
+                    ]
+                    if same_idx:
+                        pos = same_idx[0]
+                        prev_user_note = existing_segs[pos].get("user_note", "")
+                        if prev_user_note and new_segs:
+                            new_segs[0]["user_note"] = prev_user_note
+                        existing_segs = [s for i, s in enumerate(existing_segs) if i not in same_idx]
+                        for j, seg in enumerate(new_segs):
+                            existing_segs.insert(pos + j, seg)
+                        final_segs = existing_segs
+                        active_index = pos
+                    else:
+                        active_index = len(existing_segs)
+                        final_segs = existing_segs + new_segs
+                    for idx, seg in enumerate(final_segs):
+                        seg["id"] = f"page_{idx + 1}"
+                else:
+                    # Preserve existing page-1 user_note if re-OCRing single image
+                    if doc.get("segments") and doc["segments"][0].get("user_note") and new_segs:
+                        new_segs[0]["user_note"] = doc["segments"][0]["user_note"]
+                    final_segs = new_segs
+                    active_index = 0
+
+                raw_det_lang = str(result.get("detected_language") or "").strip()
+                if raw_det_lang.lower().startswith(("mineru", "paddleocr")):
+                    raw_det_lang = ""
+                updated = storage.update_document(doc["id"], {
+                    "segments": final_segs,
+                    "summary": result.get("summary") or doc.get("summary", ""),
+                    "source_lang": raw_det_lang or body.get("source_lang") or doc["source_lang"],
+                    "doc_type": body.get("doc_type", doc["doc_type"]),
+                    "target_lang": body.get("target_lang", doc["target_lang"]),
+                })
+                ocr_sample = "\n".join((s.get("original") or "") for s in new_segs[:2])[:6000]
+                if ocr_sample:
+                    _spawn_auto_bib(doc["id"], ocr_sample)
+                return self._send_json({"document": updated, "active_index": active_index, "used_model": used_model_label})
+
+            if path == "/api/ai/proofread":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                prov, mid = _resolve_provider_model("ocr", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置视觉识别模型 API Key"}, 400)
+                image_b64 = body.get("image_b64")
+                image_mime = body.get("image_mime") or doc.get("mime_type") or "image/jpeg"
+                if not image_b64:
+                    if not doc.get("file_path") or not os.path.exists(doc["file_path"]):
+                        return self._send_json({"error": "缺少原件图像，无法执行视觉精校"}, 400)
+                    image_b64 = base64.b64encode(Path(doc["file_path"]).read_bytes()).decode("ascii")
+                segments = body.get("segments") or doc.get("segments") or []
+                if not segments:
+                    return self._send_json({"error": "尚无初稿原文可供精校"}, 400)
+
+                res = llm_client.run_ocr_proofread(
+                    provider=prov, model_id=mid, image_b64=image_b64, image_mime=image_mime,
+                    segments=segments, source_lang=body.get("source_lang", doc["source_lang"]),
+                    project=proj, net_opts=_get_net_opts(provider=prov),
+                )
+                updated = storage.update_document(doc["id"], {"segments": res["segments"]})
+                return self._send_json({"document": updated})
+
+            if path == "/api/ai/translate":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                prov, mid = _resolve_provider_model("translate", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置翻译模型 API Key"}, 400)
+                segments = body.get("segments") or doc.get("segments") or []
+                if not segments:
+                    return self._send_json({"error": "暂无可翻译的原文段落"}, 400)
+
+                seg_index = body.get("segment_index")
+                if seg_index is not None:
+                    idx = int(seg_index)
+                    if idx < 0 or idx >= len(segments):
+                        return self._send_json({"error": "页码索引无效"}, 400)
+                    prev_ctx = body.get("prev_context", "")
+                    if not prev_ctx and idx > 0:
+                        prev_seg = segments[idx - 1]
+                        p_orig = (prev_seg.get("original") or "").strip()[-220:]
+                        p_trans = (prev_seg.get("translation") or "").strip()[-220:]
+                        if p_orig or p_trans:
+                            prev_ctx = f"上页原文末尾：{p_orig}\n上页译文末尾：{p_trans}"
+                    res = llm_client.run_parallel_translation(
+                        provider=prov, model_id=mid, segments=[segments[idx]],
+                        source_lang=body.get("source_lang", doc["source_lang"]),
+                        target_lang=body.get("target_lang", doc["target_lang"]),
+                        project=proj, style=body.get("style", "academic"),
+                        deep_polish=bool(body.get("deep_polish", True)),
+                        prev_context=prev_ctx,
+                        net_opts=_get_net_opts(provider=prov),
+                    )
+                    if res.get("segments"):
+                        segments[idx] = res["segments"][0]
+                    updated = storage.update_document(doc["id"], {
+                        "segments": segments,
+                        "summary": res.get("summary") or doc.get("summary", ""),
+                        "target_lang": body.get("target_lang", doc["target_lang"]),
+                    })
+                    return self._send_json({"document": updated, "used_model": f"{prov['name']} / {mid}"})
+
+                res = llm_client.run_parallel_translation(
+                    provider=prov, model_id=mid, segments=segments,
+                    source_lang=body.get("source_lang", doc["source_lang"]),
+                    target_lang=body.get("target_lang", doc["target_lang"]),
+                    project=proj, style=body.get("style", "academic"),
+                    deep_polish=bool(body.get("deep_polish", True)),
+                    prev_context=body.get("prev_context", ""),
+                    net_opts=_get_net_opts(provider=prov),
+                )
+                updated = storage.update_document(doc["id"], {
+                    "segments": res["segments"],
+                    "summary": res.get("summary") or doc.get("summary", ""),
+                    "target_lang": body.get("target_lang", doc["target_lang"]),
+                })
+                return self._send_json({"document": updated, "used_model": f"{prov['name']} / {mid}"})
+
+            if path == "/api/ai/crop-ocr":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                prov, mid = _resolve_provider_model("ocr", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置视觉识别模型 API Key"}, 400)
+                if prov.get("api_type") in ("paddleocr", "mineru"):
+                    v_cands = [
+                        p for p in storage.list_providers()
+                        if p.get("api_type") not in ("paddleocr", "mineru")
+                        and ((p.get("api_key") or "").strip() or (p.get("id") == "ollama" and p.get("enabled")))
+                        and any(m.get("vision") for m in p.get("models", []))
+                    ]
+                    if v_cands:
+                        prov = v_cands[0]
+                        vmods = [m for m in prov.get("models", []) if m.get("vision")]
+                        mid = vmods[0]["id"]
+                image_b64 = body.get("image_b64", "")
+                if not image_b64:
+                    return self._send_json({"error": "未收到局部裁切图像"}, 400)
+                if prov.get("api_type") == "paddleocr":
+                    r = llm_client.run_paddleocr_extract(prov, image_b64, mid, body.get("image_mime", "image/png"), net_opts=_get_net_opts(provider=prov))
+                    txt = r["segments"][0]["original"] if r.get("segments") else ""
+                    return self._send_json({"original": txt, "translation": "", "note": "由 PaddleOCR 局部识别", "used_model": f"{prov['name']} / {mid}"})
+                if prov.get("api_type") == "mineru":
+                    r = llm_client.run_mineru_extract(prov, image_b64, mid, body.get("image_mime", "image/png"), net_opts=_get_net_opts(provider=prov))
+                    txt = r["segments"][0]["original"] if r.get("segments") else ""
+                    return self._send_json({"original": txt, "translation": "", "note": "由 MinerU 局部识别", "used_model": f"{prov['name']} / {mid}"})
+                crop_res = llm_client.run_crop_ocr(
+                    provider=prov, model_id=mid, image_b64=image_b64,
+                    image_mime=body.get("image_mime", "image/png"),
+                    source_lang=body.get("source_lang", doc["source_lang"]),
+                    target_lang=body.get("target_lang", doc["target_lang"]),
+                    surrounding_context=body.get("surrounding_context", ""),
+                    project=proj, net_opts=_get_net_opts(provider=prov),
+                )
+                crop_res["used_model"] = f"{prov['name']} / {mid}"
+                return self._send_json(crop_res)
+
+            if path == "/api/ai/clean-pdf":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                if not doc.get("file_path") or not os.path.exists(doc["file_path"]):
+                    return self._send_json({"error": "当前文献缺少本地 PDF 原件"}, 400)
+                engine = (body.get("engine") or "auto").strip().lower()
+                req_pid = (body.get("provider_id") or "").strip()
+                prov = None
+                mid = ""
+                settings_cur = storage.get_settings()
+                if req_pid:
+                    cand = storage.get_provider(req_pid)
+                    if cand and cand.get("api_type") in ("mineru", "paddleocr"):
+                        prov = cand
+                        default_m = ("auto" if cand["id"] == "mineru_local" else "vlm") if cand.get("api_type") == "mineru" else "PaddleOCR-VL-1.6"
+                        mid = body.get("model_id") or (settings_cur.get("ocr_model_id") if settings_cur.get("ocr_provider_id") == cand["id"] else "") or (cand["models"][0]["id"] if cand.get("models") else default_m)
+                if not prov and engine == "mineru":
+                    # Prefer active OCR MinerU provider if set, else mineru_local (if enabled), else cloud mineru
+                    cur_ocr_pid = settings_cur.get("ocr_provider_id") or ""
+                    m_cands = []
+                    if cur_ocr_pid in ("mineru_local", "mineru"):
+                        m_cands.append(cur_ocr_pid)
+                    for cid in ("mineru_local", "mineru"):
+                        if cid not in m_cands:
+                            m_cands.append(cid)
+                    for cid in m_cands:
+                        p = storage.get_provider(cid)
+                        if not p:
+                            continue
+                        is_local_m = "mineru.net" not in (p.get("base_url") or "").lower()
+                        ready_m = (bool(p.get("enabled")) and bool((p.get("base_url") or "").strip())) if is_local_m else bool((p.get("api_key") or "").strip())
+                        if ready_m:
+                            prov = p
+                            break
+                    if not prov:
+                        prov = storage.get_provider("mineru_local") or storage.get_provider("mineru")
+                    if prov:
+                        default_m = "auto" if "mineru.net" not in (prov.get("base_url") or "").lower() else "vlm"
+                        mid = body.get("model_id") or (settings_cur.get("ocr_model_id") if settings_cur.get("ocr_provider_id") == prov["id"] else "") or (prov["models"][0]["id"] if prov.get("models") else default_m)
+                elif not prov and engine == "paddleocr":
+                    prov = storage.get_provider("paddleocr")
+                    mid = body.get("model_id") or (settings_cur.get("ocr_model_id") if settings_cur.get("ocr_provider_id") == "paddleocr" else "") or "PaddleOCR-VL-1.6"
+                elif not prov:
+                    for cand_id, def_m in (("mineru_local", "auto"), ("mineru", "vlm"), ("paddleocr", "PaddleOCR-VL-1.6")):
+                        p = storage.get_provider(cand_id)
+                        if p and (p.get("api_key") or (p.get("api_type") == "mineru" and p.get("enabled") and "mineru.net" not in (p.get("base_url") or "").lower())):
+                            prov = p
+                            mid = (settings_cur.get("ocr_model_id") if settings_cur.get("ocr_provider_id") == cand_id else "") or def_m
+                            break
+                if not prov:
+                    return self._send_json({"error": "请先在「模型服务设置」中配置 MinerU（本地/局域网或云端）或飞桨 PaddleOCR API。"}, 400)
+                start_page_raw = body.get("start_page")
+                end_page_raw = body.get("end_page")
+                page_ranges = str(body.get("page_ranges") or "").strip()
+                start_page = 1
+                end_page: Optional[int] = None
+                if start_page_raw is not None and end_page_raw is not None:
+                    try:
+                        sp, ep = int(start_page_raw), int(end_page_raw)
+                        if sp >= 1 and ep >= sp:
+                            start_page = sp
+                            end_page = ep
+                            if not page_ranges:
+                                page_ranges = f"{sp}-{ep}"
+                    except Exception:
+                        pass
+                job_key = str(body.get("job_key") or "").strip()
+                def _report_progress(stage: str, pct: int, detail: str) -> None:
+                    if not job_key:
+                        return
+                    now_t = time.time()
+                    with _CLEAN_PROGRESS_LOCK:
+                        _CLEAN_PROGRESS[job_key] = {"stage": stage, "pct": max(0, min(100, int(pct))), "detail": detail, "updated_at": now_t}
+                        if len(_CLEAN_PROGRESS) > 60:
+                            stale = [k for k, v in _CLEAN_PROGRESS.items() if now_t - v.get("updated_at", 0) > 3600]
+                            for k in stale:
+                                _CLEAN_PROGRESS.pop(k, None)
+                _report_progress("upload", 5, "正在准备文件并连接解析服务...")
+                pdf_bytes = Path(doc["file_path"]).read_bytes()
+                fname = doc.get("filename") or f"{doc['title']}.pdf"
+                if prov.get("api_type") == "mineru":
+                    pages = llm_client.run_mineru_parse_file(
+                        prov, pdf_bytes, filename=fname, model_id=mid,
+                        page_ranges=page_ranges, start_page=start_page, end_page=end_page, timeout=900,
+                        net_opts=_get_net_opts(provider=prov), progress_cb=_report_progress,
+                    )
+                else:
+                    pages = llm_client.run_paddleocr_pdf_pages(
+                        prov, pdf_bytes, filename=fname, model_id=mid,
+                        page_ranges=page_ranges, start_page=start_page, timeout=900,
+                        net_opts=_get_net_opts(provider=prov), progress_cb=_report_progress,
+                    )
+                if not pages:
+                    return self._send_json({"error": "当前批次清洗未提取到有效文本内容"}, 400)
+                _report_progress("done", 100, f"已提取 {len(pages)} 页，正在写入本地数据库...")
+                updated = storage.import_document_pages(doc["id"], pages, overwrite=bool(body.get("overwrite", False)))
+                if start_page <= 5:
+                    head_txt = "\n".join((p.get("original") or "") for p in pages[:5])[:8000]
+                    if head_txt:
+                        _spawn_auto_bib(doc["id"], head_txt)
+                return self._send_json({"document": updated, "page_count": len(pages), "page_ranges": page_ranges, "used_model": f"{prov['name']} / {mid}"})
+
+            if path.startswith("/api/documents/") and path.endswith("/import-pages"):
+                doc_id = path.split("/")[3]
+                pages = body.get("pages") or []
+                if not pages:
+                    return self._send_json({"error": "未提供有效页文本数据"}, 400)
+                updated = storage.import_document_pages(doc_id, pages, overwrite=bool(body.get("overwrite", False)))
+                if not updated:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                head_txt = "\n".join((p.get("original") or "") for p in pages[:5])[:8000]
+                if head_txt:
+                    _spawn_auto_bib(doc_id, head_txt)
+                return self._send_json({"document": updated, "page_count": len(pages)})
+
+            if path.startswith("/api/documents/") and path.endswith("/auto-bib"):
+                doc_id = path.split("/")[3]
+                text = (body.get("text") or "").strip()
+                force = bool(body.get("force", False))
+                updated, method = _apply_auto_bib(doc_id, text, force=force)
+                if updated:
+                    return self._send_json({"enriched": True, "method": method, "document": updated})
+                return self._send_json({"enriched": False, "method": ""})
+
+            if path == "/api/ai/polish-segment":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                prov, mid = _resolve_provider_model("translate", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置翻译模型 API Key"}, 400)
+                idx = int(body.get("index", 0))
+                segments = body.get("segments") or doc.get("segments") or []
+                if idx < 0 or idx >= len(segments):
+                    return self._send_json({"error": "段落索引无效"}, 400)
+                seg = segments[idx]
+                res = llm_client.run_single_segment_polish(
+                    provider=prov, model_id=mid,
+                    original=seg.get("original", ""),
+                    current_translation=seg.get("translation", ""),
+                    source_lang=body.get("source_lang", doc["source_lang"]),
+                    target_lang=body.get("target_lang", doc["target_lang"]),
+                    style=body.get("style", "academic"),
+                    user_hint=body.get("user_hint", ""),
+                    project=proj, net_opts=_get_net_opts(provider=prov),
+                )
+                segments[idx]["translation"] = res["translation"]
+                if res.get("note"):
+                    segments[idx]["note"] = res["note"]
+                updated = storage.update_document(doc["id"], {"segments": segments})
+                return self._send_json({"document": updated})
+
+            if path == "/api/ai/extract-entities":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                prov, mid = _resolve_provider_model("translate", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置分析模型 API Key"}, 400)
+                entities = llm_client.run_entity_extraction(prov, mid, doc.get("segments") or [], proj, net_opts=_get_net_opts(provider=prov))
+                updated = storage.update_document(doc["id"], {"entities": entities})
+                return self._send_json({"document": updated, "entities": entities})
+
+            if path == "/api/bib/lookup":
+                q = (body.get("query") or "").strip()
+                if not q:
+                    return self._send_json({"error": "请输入书名、篇名、DOI 或 ISBN"}, 400)
+                cands = citation_formatter.lookup_web_bibliography(q, net_opts=_get_net_opts())
+                return self._send_json({"candidates": cands})
+
+            if path == "/api/ai/extract-bib":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                prov, mid = _resolve_provider_model("ocr", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置视觉识别模型 API Key"}, 400)
+                if prov.get("api_type") in ("paddleocr", "mineru"):
+                    v_cands = [
+                        p for p in storage.list_providers()
+                        if p.get("api_type") not in ("paddleocr", "mineru")
+                        and ((p.get("api_key") or "").strip() or (p.get("id") == "ollama" and p.get("enabled")))
+                        and any(m.get("vision") for m in p.get("models", []))
+                    ]
+                    if v_cands:
+                        prov = v_cands[0]
+                        vmods = [m for m in prov.get("models", []) if m.get("vision")]
+                        mid = vmods[0]["id"]
+                image_b64 = body.get("image_b64", "")
+                image_mime = body.get("image_mime") or doc.get("mime_type") or "image/jpeg"
+                if not image_b64:
+                    if not doc.get("file_path") or not os.path.exists(doc["file_path"]):
+                        return self._send_json({"error": "请先在左侧原件视图切换到扉页或版权页"}, 400)
+                    image_b64 = base64.b64encode(Path(doc["file_path"]).read_bytes()).decode("ascii")
+                raw_bib = llm_client.run_extract_bib_from_image(prov, mid, image_b64, image_mime, net_opts=_get_net_opts(provider=prov))
+                norm_bib = citation_formatter.normalize_bib(raw_bib, doc)
+                return self._send_json({"bib": norm_bib, "used_model": f"{prov['name']} / {mid}"})
+
+            if path == "/api/ai/qa":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                q = (body.get("question") or "").strip()
+                if not q:
+                    return self._send_json({"error": "请输入问题"}, 400)
+                proj = storage.get_project(doc["project_id"])
+                prov, mid = _resolve_provider_model("translate", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置研读模型 API Key"}, 400)
+                qa_scope = (body.get("scope") or "page").strip().lower()
+                seg_idx = body.get("segment_index")
+                try:
+                    seg_idx = int(seg_idx) if seg_idx is not None else None
+                except Exception:
+                    seg_idx = None
+                answer = llm_client.run_document_qa(prov, mid, doc, q, proj, scope=qa_scope, segment_index=seg_idx, net_opts=_get_net_opts(provider=prov))
+                hist = list(doc.get("chat_history") or [])
+                hist.append({"role": "user", "content": q, "ts": time.time()})
+                hist.append({"role": "assistant", "content": answer, "ts": time.time()})
+                updated = storage.update_document(doc["id"], {"chat_history": hist})
+                return self._send_json({"answer": answer, "document": updated})
+
+            if path.startswith("/api/projects/") and path.endswith("/suggest-glossary"):
+                pid = path.split("/")[3]
+                proj = storage.get_project(pid)
+                if not proj:
+                    return self._send_json({"error": "项目不存在"}, 404)
+                prov, mid = _resolve_provider_model("translate", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置翻译/研读模型 API Key"}, 400)
+                docs = storage.list_documents(pid)
+                suggestions = llm_client.run_suggest_glossary(
+                    provider=prov,
+                    model_id=mid,
+                    project=proj,
+                    documents=docs,
+                    net_opts=_get_net_opts(provider=prov),
+                )
+                return self._send_json({"suggestions": suggestions, "used_model": f"{prov['name']} / {mid}"})
+
+            # ---- Obsidian ----
+            if path == "/api/obsidian/preview":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                s = storage.get_settings()
+                tpl = body.get("template") or s.get("obsidian_template", "table")
+                notes_only = str(body.get("notes_only", s.get("obsidian_notes_only", "false"))).lower() == "true"
+                return self._send_json({
+                    "markdown": obsidian_exporter.generate_obsidian_markdown(doc, proj, template=tpl, notes_only=notes_only),
+                    "obsidian_uri": obsidian_exporter.build_obsidian_new_uri(doc, proj, template=tpl, notes_only=notes_only),
+                })
+
+            if path == "/api/obsidian/preview-project":
+                pid = body.get("project_id")
+                proj = storage.get_project(pid) if pid else None
+                if not proj:
+                    return self._send_json({"error": "项目不存在"}, 404)
+                docs = [d for d in storage.list_documents(pid) if (d.get("segments") or [])]
+                links_map = {d["id"]: obsidian_exporter.resolve_target_note_name(d)[0] for d in docs}
+                moc_md = obsidian_exporter.generate_project_moc_markdown(proj, docs, links_map)
+                return self._send_json({"markdown": moc_md, "doc_count": len(docs)})
+
+            if path == "/api/obsidian/sync":
+                doc = storage.get_document(body["document_id"])
+                if not doc:
+                    return self._send_json({"error": "文献不存在"}, 404)
+                proj = storage.get_project(doc["project_id"])
+                s = storage.get_settings()
+                res = obsidian_exporter.write_to_obsidian_vault(
+                    doc=doc,
+                    project=proj,
+                    vault_path=body.get("vault_path") or s.get("obsidian_vault_path", ""),
+                    subfolder=body.get("subfolder") if "subfolder" in body else s.get("obsidian_subfolder", "DocuLabSources"),
+                    template=body.get("template") or s.get("obsidian_template", "table"),
+                    copy_image=str(body.get("copy_image", s.get("obsidian_copy_image", "true"))).lower() == "true",
+                    append_mode=str(body.get("append_mode", s.get("obsidian_append_mode", "true"))).lower() == "true",
+                    custom_note_name=body.get("custom_note_name") if "custom_note_name" in body else s.get("obsidian_custom_note_name", ""),
+                    notes_only=str(body.get("notes_only", s.get("obsidian_notes_only", "false"))).lower() == "true",
+                    attachments_dir=body.get("attachments_dir") if "attachments_dir" in body else s.get("obsidian_attachments_dir", "attachments"),
+                )
+                storage.mark_document_synced(doc["id"])
+                res["last_synced_at"] = time.time()
+                return self._send_json(res)
+
+            if path == "/api/obsidian/sync-project":
+                pid = body.get("project_id")
+                proj = storage.get_project(pid) if pid else None
+                if not proj:
+                    return self._send_json({"error": "项目不存在"}, 404)
+                docs = storage.list_documents(pid)
+                s = storage.get_settings()
+                res = obsidian_exporter.write_project_to_obsidian_vault(
+                    project=proj,
+                    documents=docs,
+                    vault_path=body.get("vault_path") or s.get("obsidian_vault_path", ""),
+                    subfolder=body.get("subfolder") if "subfolder" in body else s.get("obsidian_subfolder", "DocuLabSources"),
+                    template=body.get("template") or s.get("obsidian_template", "table"),
+                    copy_image=str(body.get("copy_image", s.get("obsidian_copy_image", "true"))).lower() == "true",
+                    append_mode=str(body.get("append_mode", s.get("obsidian_append_mode", "true"))).lower() == "true",
+                    notes_only=str(body.get("notes_only", s.get("obsidian_notes_only", "false"))).lower() == "true",
+                    attachments_dir=body.get("attachments_dir") if "attachments_dir" in body else s.get("obsidian_attachments_dir", "attachments"),
+                )
+                for d in docs:
+                    if d.get("segments"):
+                        storage.mark_document_synced(d["id"])
+                res["last_synced_at"] = time.time()
+                return self._send_json(res)
+
+            self._send_json({"error": "Not found"}, 404)
+        except Exception as e:
+            self._send_json({"error": str(e)}, 500)
+
+    def do_PUT(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            body = self._read_json()
+            if path.startswith("/api/projects/"):
+                proj = storage.update_project(path.split("/")[3], body)
+                return self._send_json({"project": proj}) if proj else self._send_json({"error": "项目不存在"}, 404)
+            if path.startswith("/api/documents/"):
+                doc = storage.update_document(path.split("/")[3], body)
+                return self._send_json({"document": doc}) if doc else self._send_json({"error": "文献不存在"}, 404)
+            self._send_json({"error": "Not found"}, 404)
+        except Exception as e:
+            self._send_json({"error": str(e)}, 500)
+
+    def do_DELETE(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        try:
+            if path.startswith("/api/providers/"):
+                return self._send_json({"ok": storage.delete_provider(path.split("/")[3])})
+            if path.startswith("/api/projects/"):
+                return self._send_json({"ok": storage.delete_project(path.split("/")[3])})
+            if path.startswith("/api/documents/"):
+                keep_notes = qs.get("keep_notes", ["0"])[0].lower() in ("1", "true", "yes")
+                return self._send_json({"ok": storage.delete_document(path.split("/")[3], keep_notes=keep_notes), "keep_notes": keep_notes})
+            self._send_json({"error": "Not found"}, 404)
+        except Exception as e:
+            self._send_json({"error": str(e)}, 500)
+
+
+def create_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    storage.init_db()
+    preload_static()
+    return ThreadingHTTPServer((host, port), DocuLabHandler)

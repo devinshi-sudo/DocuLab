@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>史师傅厨房 · AI 史料研读工作台</title>
+  <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
+  <link rel="stylesheet" href="/styles.css?v=3.5.3" />
+  <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
+</head>
+<body>
+  <!-- Unified Monochrome 1.5px SVG Icon Sprite -->
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="ic-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
+      <symbol id="ic-library" viewBox="0 0 24 24"><path d="M4 4h4v16H4z"/><path d="M10 4h4v16h-4z"/><path d="M16 4l4 15.5-3.8 1L12.2 5z"/></symbol>
+      <symbol id="ic-sync" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"/><path d="M16 16h5v5"/></symbol>
+      <symbol id="ic-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
+      <symbol id="ic-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+      <symbol id="ic-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
+      <symbol id="ic-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></symbol>
+      <symbol id="ic-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></symbol>
+      <symbol id="ic-bolt" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+      <symbol id="ic-edit" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></symbol>
+      <symbol id="ic-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
+      <symbol id="ic-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></symbol>
+      <symbol id="ic-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></symbol>
+      <symbol id="ic-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+      <symbol id="ic-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></symbol>
+      <symbol id="ic-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></symbol>
+      <symbol id="ic-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
+      <symbol id="ic-tag" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
+      <symbol id="ic-crop" viewBox="0 0 24 24"><path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/></symbol>
+      <symbol id="ic-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="ic-rotate" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></symbol>
+      <symbol id="ic-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></symbol>
+      <symbol id="ic-scroll" viewBox="0 0 24 24"><polyline points="7 8 12 3 17 8"/><polyline points="7 16 12 21 17 16"/><line x1="12" y1="3" x2="12" y2="21"/></symbol>
+      <symbol id="ic-quote" viewBox="0 0 24 24"><path d="M10 11H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4v6zm0 0v2a4 4 0 0 1-4 4"/><path d="M20 11h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4v6zm0 0v2a4 4 0 0 1-4 4"/></symbol>
+      <symbol id="ic-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+      <symbol id="ic-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></symbol>
+      <symbol id="ic-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+      <symbol id="ic-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+      <symbol id="ic-chevron-down" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
+      <symbol id="ic-chevron-left" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></symbol>
+      <symbol id="ic-chevron-right" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></symbol>
+      <symbol id="ic-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+      <symbol id="ic-play" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></symbol>
+      <symbol id="ic-power" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></symbol>
+      <symbol id="ic-minimize" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></symbol>
+            <symbol id="ic-focus" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+      <symbol id="ic-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+      <symbol id="ic-bookmark" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></symbol>
+      <symbol id="ic-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="app-shell">
+    <aside class="nav-rail">
+      <div class="brand">
+        <div class="brand-logo" id="brandLogoDisplay"><img id="brandLogoImg" src="/api/brand-logo?v=3.2.2" alt="Logo" /></div>
+        <div>
+          <div class="brand-name" id="brandNameDisplay">史师傅厨房</div>
+          <div class="brand-sub" id="brandSubDisplay">AI 史料研读工作台</div>
+          <button class="brand-ver-btn" id="btnAppVersion" title="点击查看版本、开发者与免责声明">Version 3.5.3</button>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-item active" data-view="workbench"><svg class="ui-ic"><use href="#ic-book"/></svg><span>文献研读</span></button>
+        <button class="nav-item" data-view="projects"><svg class="ui-ic"><use href="#ic-library"/></svg><span>项目书库</span></button>
+        <button class="nav-item" data-view="obsidian"><svg class="ui-ic"><use href="#ic-sync"/></svg><span>知识同步</span></button>
+        <button class="nav-item" data-view="providers"><svg class="ui-ic"><use href="#ic-sliders"/></svg><span>模型设置</span></button>
+      </nav>
+
+      <div class="nav-footer">
+        <div class="theme-switcher" title="切换界面护眼色调风格">
+          <button class="theme-btn active" data-theme="blue" title="晴空学术蓝"><span class="swatch swatch-blue"></span>蓝</button>
+          <button class="theme-btn" data-theme="sage" title="青瓷书卷绿"><span class="swatch swatch-sage"></span>绿</button>
+          <button class="theme-btn" data-theme="warm" title="暖纸雅杏白"><span class="swatch swatch-warm"></span>杏</button>
+          <button class="theme-btn" data-theme="dark" title="夜读墨灰深色护眼"><span class="swatch swatch-dark"></span>墨</button>
+        </div>
+        <div class="active-model-card" id="sidebarModelStatus">
+          <div class="status-label-row">
+            <span class="status-label">视觉识别 (OCR)</span>
+            <button class="status-gear-btn" id="btnGoProviders" title="前往模型服务设置"><svg class="ui-ic ui-ic-xs"><use href="#ic-sliders"/></svg></button>
+          </div>
+          <div class="model-picker" id="ocrModelPicker">
+            <button type="button" class="model-picker-btn" id="ocrModelPickerBtn" title="点击切换已测通的视觉识别 / OCR 模型">
+              <span class="model-picker-label" id="ocrModelPickerLabel">未配置</span>
+              <svg class="ui-ic ui-ic-xs model-picker-caret"><use href="#ic-chevron-down"/></svg>
+            </button>
+            <div class="model-picker-panel hidden" id="ocrModelPickerPanel"></div>
+          </div>
+          <div class="status-label" style="margin-top:8px;">翻译与研读</div>
+          <div class="model-picker" id="transModelPicker">
+            <button type="button" class="model-picker-btn" id="transModelPickerBtn" title="点击切换已测通的翻译与研读模型">
+              <span class="model-picker-label" id="transModelPickerLabel">未配置</span>
+              <svg class="ui-ic ui-ic-xs model-picker-caret"><use href="#ic-chevron-down"/></svg>
+            </button>
+            <div class="model-picker-panel hidden" id="transModelPickerPanel"></div>
+          </div>
+        </div>
+        <div class="service-panel service-panel-slim">
+          <span id="serviceStatusBadge" class="svc-badge"><span class="status-dot on"></span>运行中</span>
+          <div class="svc-btn-inline">
+            <button class="icon-btn svc-mini-btn" id="btnStartServer" title="启动本地服务"><svg class="ui-ic ui-ic-xs"><use href="#ic-play"/></svg></button>
+            <button class="icon-btn svc-mini-btn" id="btnStopServer" title="停止本地服务"><svg class="ui-ic ui-ic-xs"><use href="#ic-power"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <!-- ==================== VIEW 1: WORKBENCH ==================== -->
+      <section class="view active" id="view-workbench">
+        <header class="topbar">
+          <div class="topbar-left">
+            <select id="projectSelect" class="select-pill" title="切换研究项目"></select>
+            <div class="doc-picker" id="docPicker">
+              <button type="button" class="doc-picker-btn" id="docPickerBtn" title="点击选择文献或展开文件夹（鼠标右键可删除或转移至其他项目）">
+                <span class="doc-picker-label" id="docPickerLabel">（当前项目暂无文献）</span>
+                <svg class="ui-ic ui-ic-xs doc-picker-caret"><use href="#ic-chevron-down"/></svg>
+              </button>
+              <div class="doc-picker-panel hidden" id="docPickerPanel">
+                <div class="doc-picker-search-wrap">
+                  <svg class="ui-ic ui-ic-sm doc-picker-search-ic"><use href="#ic-search"/></svg>
+                  <input type="text" id="docPickerSearch" class="doc-picker-search" placeholder="快速筛选文献或文件夹..." autocomplete="off" />
+                </div>
+                <div class="doc-picker-list" id="docPickerList"></div>
+              </div>
+            </div>
+            <button class="btn btn-primary" id="btnUploadDoc"><svg class="ui-ic ui-ic-sm"><use href="#ic-plus"/></svg>导入文件</button>
+            <input type="file" id="fileInput" accept="image/*,.pdf,.txt,.md" multiple hidden />
+            <button class="btn btn-soft" id="btnUploadFolder" title="批量导入档案文件夹中的所有图片与 PDF"><svg class="ui-ic ui-ic-sm"><use href="#ic-folder"/></svg>导入文件夹</button>
+            <input type="file" id="folderInput" webkitdirectory directory multiple hidden />
+            <button class="btn btn-ghost" id="btnOpenBatch" title="批量识别并翻译多张图片或多页 PDF（支持防限流间隔）"><svg class="ui-ic ui-ic-sm"><use href="#ic-bolt"/></svg>批量处理</button>
+            <button class="btn btn-ghost" id="btnNewBlankDoc"><svg class="ui-ic ui-ic-sm"><use href="#ic-edit"/></svg>新建</button>
+          </div>
+          <div class="topbar-right">
+            <button class="btn btn-soft" id="btnQuickObsidian"><svg class="ui-ic ui-ic-sm"><use href="#ic-sync"/></svg>同步 Obsidian</button>
+            <button class="btn btn-ghost" id="btnExportMenu"><svg class="ui-ic ui-ic-sm"><use href="#ic-download"/></svg>导出</button>
+            <button class="btn btn-danger-ghost btn-icon-only" id="btnDeleteDoc" title="删除当前文献"><svg class="ui-ic ui-ic-sm"><use href="#ic-trash"/></svg></button>
+          </div>
+        </header>
+
+        <div class="workbench-toolbar">
+          <div class="tool-group">
+            <div class="param-capsule-wrap" id="paramCapsuleWrap">
+              <button type="button" class="param-capsule-btn" id="btnParamCapsule" title="点击展开调整文献体例、语种与译风">
+                <svg class="ui-ic ui-ic-xs"><use href="#ic-sliders"/></svg>
+                <span id="paramCapsuleLabel">手写体 · 自动识别 → 简体中文 · 学术信达</span>
+                <svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-down"/></svg>
+              </button>
+              <div class="param-popover hidden" id="paramPopover">
+                <div class="param-popover-grid">
+                  <div class="param-field">
+                    <label for="docTypeSelect">文献体例</label>
+                    <select id="docTypeSelect" class="select-sm" title="文献体例">
+                      <option value="handwritten">手写体 / 信札 / 档案</option>
+                      <option value="print">印刷体 / 古籍 / 名录</option>
+                      <option value="mixed">印刷与手写批注混合</option>
+                      <option value="historical_visual">历史图像 / 地图 / 照片研读</option>
+                    </select>
+                  </div>
+                  <div class="param-field">
+                    <label for="sourceLangSelect">原文语种</label>
+                    <select id="sourceLangSelect" class="select-sm" title="原文语种">
+                      <option value="自动识别">自动识别（多语种）</option>
+                      <option value="古汉语 / 繁体中文">古汉语 / 繁体中文</option>
+                      <option value="德语 (Fraktur / Kurrent / 手写)">德语 (Fraktur / Kurrent)</option>
+                      <option value="英语 (历史手写/印刷)">英语 (历史文献)</option>
+                      <option value="法语 (历史文献)">法语 (历史文献)</option>
+                      <option value="拉丁语">拉丁语</option>
+                      <option value="古希腊语">古希腊语</option>
+                      <option value="日语 (古文/候文/旧字体)">日语 (古文/候文)</option>
+                      <option value="俄语 (旧正字法/历史文献)">俄语 (旧正字法)</option>
+                      <option value="西班牙语 / 葡萄牙语">西班牙语 / 葡萄牙语</option>
+                      <option value="阿拉伯语 / 奥斯曼土耳其语">阿拉伯语 / 奥斯曼语</option>
+                    </select>
+                  </div>
+                  <div class="param-field">
+                    <label for="targetLangSelect">目标译文</label>
+                    <select id="targetLangSelect" class="select-sm" title="目标译文语言">
+                      <option value="简体中文">简体中文</option>
+                      <option value="繁體中文">繁體中文</option>
+                      <option value="English">English</option>
+                      <option value="Deutsch">Deutsch</option>
+                      <option value="Français">Français</option>
+                      <option value="日本語">日本語</option>
+                    </select>
+                  </div>
+                  <div class="param-field">
+                    <label for="transStyleSelect">翻译风格</label>
+                    <select id="transStyleSelect" class="select-sm" title="翻译流畅度与风格">
+                      <option value="academic">学术信达（准确+流畅）</option>
+                      <option value="fluent">深度润色（极佳流畅度）</option>
+                      <option value="literal">逐句直译（语文学对照）</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tool-group">
+            <button class="btn btn-ai-primary btn-sm" id="btnOcrAndTranslate"><svg class="ui-ic ui-ic-sm"><use href="#ic-sparkle"/></svg>一键识别并对照翻译</button>
+            <button class="btn btn-soft btn-sm" id="btnTranslateOnly"><svg class="ui-ic ui-ic-sm"><use href="#ic-globe"/></svg>精译 / 重译</button>
+            <div class="more-ai-wrap">
+              <button class="btn btn-ghost btn-sm" id="btnMoreAi" title="更多进阶 AI 校勘与实体提取工具">更多 AI <svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-down"/></svg></button>
+              <div class="more-ai-menu hidden" id="moreAiMenu">
+                <button class="ctx-menu-item" id="btnOcrOnly"><svg class="ui-ic ui-ic-sm"><use href="#ic-eye"/></svg>仅识别原文（不翻译）</button>
+                <button class="ctx-menu-item" id="btnProofreadOcr"><svg class="ui-ic ui-ic-sm"><use href="#ic-search"/></svg>视觉二次精校（复核模糊字迹）</button>
+                <button class="ctx-menu-item" id="btnExtractEntities"><svg class="ui-ic ui-ic-sm"><use href="#ic-tag"/></svg>提取历史实体（人物/地点/机构）</button>
+              </div>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="btnToggleQa"><svg class="ui-ic ui-ic-sm"><use href="#ic-chat"/></svg>研读助手</button>
+            <button class="btn btn-ghost btn-sm" id="btnFocusMode" title="切换专注阅读模式（收起左侧栏，按 Esc 退出）"><svg class="ui-ic ui-ic-sm"><use href="#ic-focus"/></svg>专注</button>
+          </div>
+        </div>
+
+        <div class="workbench-split">
+          <div class="pane pane-viewer">
+            <div class="pane-header">
+              <span class="pane-title">原件扫描预览</span>
+              <div class="viewer-controls">
+                <button class="icon-btn pdf-scroll-toggle hidden" id="btnPdfScrollMode" title="切换 PDF 连续滚动 / 单页浏览"><svg class="ui-ic ui-ic-xs"><use href="#ic-scroll"/></svg></button>
+                <button class="icon-btn" id="btnZoomOut" title="缩小">－</button>
+                <span id="zoomLabel" class="zoom-label">100%</span>
+                <button class="icon-btn" id="btnZoomIn" title="放大">＋</button>
+                <button class="icon-btn" id="btnRotate" title="旋转 90°"><svg class="ui-ic ui-ic-xs"><use href="#ic-rotate"/></svg></button>
+                <button class="icon-btn" id="btnContrast" title="高对比度增强（识别时同步增强褪色字迹）"><svg class="ui-ic ui-ic-xs"><use href="#ic-contrast"/></svg></button>
+                <button class="icon-btn" id="btnCropMode" title="框选局部高清重识（拖动框选潦草手写眉批或模糊字迹）"><svg class="ui-ic ui-ic-xs"><use href="#ic-crop"/></svg></button>
+                <button class="icon-btn" id="btnResetView" title="重置视图"><svg class="ui-ic ui-ic-xs"><use href="#ic-reset"/></svg></button>
+              </div>
+            </div>
+
+            <div class="viewer-canvas-wrap" id="dropZone">
+              <div class="empty-drop" id="emptyViewer">
+                <div class="drop-icon"><svg class="ui-ic ui-ic-xl"><use href="#ic-file"/></svg></div>
+                <div class="drop-title">拖拽历史文献图片或 PDF 到此处</div>
+                <div class="drop-sub">支持 JPG / PNG / WebP / 多页 PDF / TXT，自动优化图像清晰度后送入识别</div>
+                <button class="btn btn-primary" id="btnViewerUpload" style="margin-top:12px;">选择本地文件</button>
+              </div>
+              <img id="docImage" class="scan-media hidden" alt="原件预览" />
+              <canvas id="pdfCanvas" class="scan-media hidden"></canvas>
+              <div id="pdfScrollStack" class="pdf-scroll-stack hidden"></div>
+              <div id="cropRect" class="crop-rect hidden"></div>
+              <div id="cropActionPop" class="crop-action-pop hidden">
+                <button class="btn btn-ai-primary btn-xs" id="btnRunCropOcr"><svg class="ui-ic ui-ic-xs"><use href="#ic-search"/></svg>识别选中区域</button>
+                <button class="btn btn-ghost btn-xs" id="btnCancelCrop">取消</button>
+              </div>
+            </div>
+            <div id="cropResultPanel" class="crop-result-panel hidden">
+              <div class="crop-result-header">
+                <span class="inline-ic-title"><svg class="ui-ic ui-ic-xs"><use href="#ic-crop"/></svg>局部高清重识结果</span>
+                <div class="btn-row">
+                  <button class="btn btn-soft btn-xs" id="btnCropAppendNote">＋ 追加到本页校注</button>
+                  <button class="btn btn-soft btn-xs" id="btnCropAppendBody">＋ 追加到原文/译文</button>
+                  <button class="icon-btn" id="btnCloseCropResult">✕</button>
+                </div>
+              </div>
+              <div id="cropResultBody" class="crop-result-body"></div>
+            </div>
+
+            <div class="doc-meta-bar">
+              <input type="text" id="docTitleInput" class="meta-input title-input" placeholder="文献标题" />
+              <input type="text" id="docEraInput" class="meta-input era-input" placeholder="年代" />
+              <input type="text" id="docCitationInput" class="meta-input cite-input" placeholder="出处/馆藏号" />
+              <button class="btn btn-ghost btn-xs" id="btnEditDocBib" title="编辑书目信息、联网直查与印刷页码校准"><svg class="ui-ic ui-ic-xs"><use href="#ic-book"/></svg>书目</button>
+              <button class="btn btn-soft btn-xs" id="btnSaveMeta">保存</button>
+            </div>
+          </div>
+
+          <div class="splitter-v" id="splitViewerParallel" title="左右拖动调整原件预览与对照区宽度"></div>
+
+          <div class="pane pane-parallel">
+            <div class="pane-header pane-header-parallel">
+              <div class="pane-header-left-group">
+                <div class="page-nav-inline hidden" id="pageNavBar">
+                  <button class="icon-btn page-nav-arrow" id="btnPrevSeg" title="上一页 (Alt+←)"><svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-left"/></svg></button>
+                  <div class="page-grid-wrap" id="pageGridWrap">
+                    <div class="unified-page-capsule" id="unifiedPageCapsule">
+                      <input type="number" id="pdfPageInput" class="page-capsule-input" min="1" value="1" title="输入页码按回车直达" />
+                      <button type="button" class="page-capsule-trigger" id="btnPageGridToggle" title="点击展开各页处理与笔记状态网格">
+                        <span class="page-slash">/</span>
+                        <span id="pdfTotalInfo" class="page-total">1</span>
+                        <span id="pageGridCurrentLabel" class="hidden"></span>
+                        <svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-down"/></svg>
+                      </button>
+                    </div>
+                    <div class="page-grid-popover hidden" id="pageGridPopover">
+                      <div class="page-grid-head">
+                        <div class="page-grid-filters" id="pageGridFilters">
+                          <button type="button" class="pg-filter-btn active" data-pg-filter="all">全部</button>
+                          <button type="button" class="pg-filter-btn" data-pg-filter="noted">含笔记</button>
+                          <button type="button" class="pg-filter-btn" data-pg-filter="untranslated">未译</button>
+                          <button type="button" class="pg-filter-btn" data-pg-filter="unprocessed">未识</button>
+                        </div>
+                        <span class="page-grid-legend"><i class="pg-dot translated"></i>已译 <i class="pg-dot noted"></i>笔记</span>
+                      </div>
+                      <div class="page-grid-cells" id="pageGridCells"></div>
+                    </div>
+                  </div>
+                  <div class="page-nav-pills hidden" id="pageNavPills"></div>
+                  <button class="icon-btn page-nav-arrow" id="btnNextSeg" title="下一页 (Alt+→)"><svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-right"/></svg></button>
+                </div>
+                <div class="parallel-tabs">
+                  <button class="seg-tab active" data-mode="side">左右对照</button>
+                  <button class="seg-tab" data-mode="original">仅原文</button>
+                  <button class="seg-tab" data-mode="translation">仅译文</button>
+                </div>
+              </div>
+              <div class="pane-actions">
+                <span id="autoSaveBadge" class="auto-save-badge hidden"></span>
+                <span class="font-size-ctl" title="调节原文与译文字号大小">
+                  <button type="button" class="icon-btn font-step-btn" id="btnFontDec" title="缩小字号">A-</button>
+                  <span class="font-size-val" id="fontSizeLabel">14</span>
+                  <button type="button" class="icon-btn font-step-btn" id="btnFontInc" title="放大字号">A+</button>
+                </span>
+                <button class="icon-btn" id="btnOpenDocSearch" title="文内快速查找 (Ctrl/Cmd + F)"><svg class="ui-ic ui-ic-xs"><use href="#ic-search"/></svg></button>
+                <button class="btn btn-ghost btn-xs" id="btnAddSegment">＋ 新增页</button>
+                <button class="btn btn-soft btn-xs" id="btnSaveSegments" title="保存校对 (Ctrl/Cmd + S)"><svg class="ui-ic ui-ic-xs"><use href="#ic-save"/></svg>保存</button>
+              </div>
+            </div>
+
+            <div class="doc-search-bar hidden" id="docSearchBar">
+              <svg class="ui-ic ui-ic-xs" style="color:var(--text-muted);flex-shrink:0;"><use href="#ic-search"/></svg>
+              <input type="text" id="docSearchInput" class="doc-search-input" placeholder="在当前文献所有已处理页面中检索原文、译文或笔记..." autocomplete="off" />
+              <span class="doc-search-count" id="docSearchCount"></span>
+              <button class="icon-btn" id="btnDocSearchPrev" title="上一处 (Shift+Enter)"><svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-left"/></svg></button>
+              <button class="icon-btn" id="btnDocSearchNext" title="下一处 (Enter)"><svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-right"/></svg></button>
+              <button class="icon-btn" id="btnDocSearchClose" title="关闭 (Esc)" style="font-size:11px;">✕</button>
+            </div>
+
+
+            <div class="summary-strip hidden" id="summaryStrip">
+              <div class="summary-head-row">
+                <div class="summary-text" id="docSummaryDisplay"></div>
+                <button class="btn btn-ghost btn-xs entity-toggle-btn hidden" id="btnToggleEntities" title="展开或收起已提取的历史实体列表">实体</button>
+              </div>
+              <div class="entity-chips hidden" id="entityChips"></div>
+              <div class="entity-jump-bar hidden" id="entityJumpBar">
+                <span class="entity-jump-info" id="entityJumpInfo"></span>
+                <div class="btn-row">
+                  <button class="btn btn-soft btn-xs" id="btnEntityPrev" title="上一处出现位置">上一处</button>
+                  <button class="btn btn-soft btn-xs" id="btnEntityNext" title="下一处出现位置">下一处</button>
+                  <button class="btn btn-ghost btn-xs" id="btnEntityCopy" title="复制该实体名称">复制</button>
+                  <button class="icon-btn" id="btnEntityJumpClose" title="关闭定位条" style="width:22px;height:22px;font-size:11px;">✕</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="segments-container mode-side" id="segmentsContainer"></div>
+
+            <div class="splitter-h" id="splitPageNote" title="上下拖动调整本页校注提示区高度"></div>
+
+            <div class="dock-panel page-note-dock" id="pageNoteDock">
+              <div class="dock-header">
+                <label class="dock-label" for="activeSegNoteInput">本页校注提示（专名考释、古拼写、边注与模糊字迹说明）</label>
+                <span class="dock-page-badge" id="pageNoteBadge"></span>
+              </div>
+              <textarea id="activeSegNoteInput" placeholder="本页校注提示（AI 识别后自动填充，也可手动补充或修改）..."></textarea>
+            </div>
+
+            <div class="splitter-h" id="splitNotesFooter" title="上下拖动调整个人校勘与研究笔记区高度"></div>
+
+            <div class="dock-panel notes-footer" id="notesFooter">
+              <div class="dock-header">
+                <label class="dock-label" for="docNotesInput">本页个人校勘与研究笔记（与当前页联动，同步 Obsidian 时自动附带到本页）</label>
+                <span class="dock-page-badge" id="userNoteBadge"></span>
+              </div>
+              <textarea id="docNotesInput" rows="2" placeholder="记录针对当前页的史料考证、疑问或与其他档案的关联..."></textarea>
+            </div>
+          </div>
+
+          <div class="splitter-v hidden" id="splitParallelQa" title="左右拖动调整译文对照区与研读助手宽度"></div>
+
+          <aside class="qa-drawer hidden" id="qaDrawer">
+            <div class="pane-header">
+              <span class="pane-title inline-ic-title"><svg class="ui-ic ui-ic-sm"><use href="#ic-chat"/></svg>AI 史料研读助手</span>
+              <div class="btn-row" style="gap:6px;">
+                <select id="qaScopeSelect" class="select-sm" title="切换提问上下文范围" style="height:26px;padding:2px 24px 2px 8px;font-size:11.5px;">
+                  <option value="page">仅问当前页</option>
+                  <option value="all">问整篇档案</option>
+                </select>
+                <button class="icon-btn" id="btnCloseQa">✕</button>
+              </div>
+            </div>
+            <div class="qa-messages" id="qaMessages"></div>
+            <div class="qa-quick-prompts">
+              <button class="chip-btn" data-q="请梳理这段史料的核心历史背景与关键人物关系。">背景梳理</button>
+              <button class="chip-btn" data-q="请核查文中的纪年、度量衡或地名，并换算为现代标准表述。">纪年地名考证</button>
+              <button class="chip-btn" data-q="请检查当前译文的流畅度与专有名词，给出更地道的学术润色建议。">译文润色建议</button>
+            </div>
+            <div class="qa-input-bar">
+              <textarea id="qaInput" rows="2" placeholder="针对当前文献提问（Ctrl/Cmd + Enter 发送）..."></textarea>
+              <button class="btn btn-primary" id="btnSendQa">发送</button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: PROJECTS ==================== -->
+      <section class="view" id="view-projects">
+        <header class="topbar">
+          <div class="topbar-left"><h2 class="view-title">项目记忆库</h2></div>
+          <div class="topbar-right"><button class="btn btn-primary" id="btnCreateProject"><svg class="ui-ic ui-ic-sm"><use href="#ic-plus"/></svg>新建研究项目</button></div>
+        </header>
+
+        <div class="projects-layout">
+          <div class="project-list-col" id="projectListCol"></div>
+          <div class="project-detail-col">
+            <div class="card">
+              <div class="card-header">
+                <h3>项目配置与跨会话领域记忆</h3>
+                <div class="btn-row">
+                  <button class="btn btn-primary" id="btnSaveProject"><svg class="ui-ic ui-ic-sm"><use href="#ic-save"/></svg>保存项目记忆</button>
+                  <button class="btn btn-danger-ghost" id="btnDeleteProject">删除项目</button>
+                </div>
+              </div>
+              <div class="form-grid">
+                <div class="form-field"><label>项目名称</label><input type="text" id="projNameInput" /></div>
+                <div class="form-field"><label>研究历史时期</label><input type="text" id="projEraInput" placeholder="例如：18-19世纪、晚清民国" /></div>
+                <div class="form-field full"><label>项目简介</label><input type="text" id="projDescInput" /></div>
+                <div class="form-field full">
+                  <label>领域记忆与校勘译风指令（自动注入每次识别与翻译）</label>
+                  <textarea id="projMemoryInput" rows="4"></textarea>
+                </div>
+              </div>
+            </div>
+
+            <div class="card" style="margin-top:14px;">
+              <div class="card-header">
+                <h3>专属术语对照表（Glossary）</h3>
+                <div class="btn-row" style="gap:6px;">
+                  <button class="btn btn-soft btn-xs" id="btnSuggestGlossary" title="扫描本项目已处理文献，由 AI 提取建议统一译法的候选专名"><svg class="ui-ic ui-ic-xs"><use href="#ic-sparkle"/></svg>AI 提取候选术语</button>
+                  <button class="btn btn-soft btn-xs" id="btnAddGlossaryRow">＋ 添加术语</button>
+                </div>
+              </div>
+              <div id="glossarySuggestBox" class="glossary-suggest-box hidden"></div>
+              <table class="data-table">
+                <thead>
+                  <tr><th style="width:28%;">原文术语 / 专名</th><th style="width:28%;">标准译名</th><th>历史释义 / 备注</th><th style="width:52px;">操作</th></tr>
+                </thead>
+                <tbody id="glossaryTableBody"></tbody>
+              </table>
+            </div>
+
+            <div class="card" style="margin-top:14px;" id="projectArchiveCard">
+              <div class="card-header">
+                <div class="proj-subtabs" id="projSubtabs">
+                  <button type="button" class="proj-subtab active" data-proj-tab="bib">文献书目</button>
+                  <button type="button" class="proj-subtab" data-proj-tab="entities">实体索引 <span class="subtab-count" id="projEntitiesCount"></span></button>
+                  <button type="button" class="proj-subtab" data-proj-tab="notes">笔记总览 <span class="subtab-count" id="projNotesCount"></span></button>
+                </div>
+                <div class="btn-row" style="gap:6px;" id="projBibActions">
+                  <select id="bibExportStyleSelect" class="select-sm" title="切换书目与参考文献格式">
+                    <option value="lishi">《历史研究》规范</option>
+                    <option value="chicago">Chicago 17th</option>
+                  </select>
+                  <button class="btn btn-soft btn-xs" id="btnCopyProjectBib" title="按当前规范一键复制本项目全部参考文献表"><svg class="ui-ic ui-ic-xs"><use href="#ic-copy"/></svg>复制参考文献</button>
+                  <span class="archive-count-badge" id="processedCountBadge">0 篇已处理</span>
+                </div>
+                <div class="btn-row hidden" style="gap:6px;" id="projNotesActions">
+                  <button class="btn btn-soft btn-xs" id="btnCopyAllProjectNotes"><svg class="ui-ic ui-ic-xs"><use href="#ic-copy"/></svg>复制全部笔记</button>
+                </div>
+              </div>
+
+              <div id="projTabBib">
+                <div class="kb-search-bar">
+                  <input type="text" id="kbSearchInput" class="kb-search-input" placeholder="检索本地知识库（文件名、原文、译文、校注与个人研究笔记，按回车检索）..." />
+                  <select id="kbSearchScope" class="select-sm">
+                    <option value="current">仅搜当前项目</option>
+                    <option value="all">搜全部项目</option>
+                  </select>
+                  <button class="btn btn-primary btn-xs" id="btnKbSearch"><svg class="ui-ic ui-ic-xs"><use href="#ic-search"/></svg>检索</button>
+                  <button class="btn btn-ghost btn-xs hidden" id="btnKbClear">清除</button>
+                </div>
+                <div class="archive-filter-row" id="archiveFilterRow">
+                  <button class="filter-chip active" data-filter="all">全部</button>
+                  <button class="filter-chip" data-filter="book">书籍</button>
+                  <button class="filter-chip" data-filter="article">论文文章</button>
+                  <button class="filter-chip" data-filter="archive">原始档案</button>
+                  <button class="filter-chip" data-filter="visual">历史图像</button>
+                  <button class="filter-chip" data-filter="notes">含个人笔记</button>
+                </div>
+                <div id="projectProcessedList" class="archive-list"></div>
+              </div>
+
+              <div id="projTabEntities" class="hidden">
+                <div class="archive-filter-row" id="entityCatFilterRow">
+                  <button class="filter-chip active" data-ecat="all">全部实体</button>
+                  <button class="filter-chip" data-ecat="people">人物</button>
+                  <button class="filter-chip" data-ecat="places">地点</button>
+                  <button class="filter-chip" data-ecat="organizations">机构</button>
+                  <button class="filter-chip" data-ecat="terms">术语</button>
+                  <button class="filter-chip" data-ecat="dates">纪年</button>
+                  <input type="text" id="projEntitySearch" class="select-sm" style="margin-left:auto;width:180px;" placeholder="筛选实体名称..." />
+                </div>
+                <div id="projectEntitiesList" class="entity-index-list"></div>
+              </div>
+
+              <div id="projTabNotes" class="hidden">
+                <div id="projectNotesList" class="notes-overview-list"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: OBSIDIAN ==================== -->
+      <section class="view" id="view-obsidian">
+        <header class="topbar">
+          <div class="topbar-left"><h2 class="view-title">Obsidian 联动</h2></div>
+          <div class="topbar-right"><button class="btn btn-primary" id="btnSaveObsidianConfig"><svg class="ui-ic ui-ic-sm"><use href="#ic-save"/></svg>保存配置</button></div>
+        </header>
+
+        <div class="obsidian-layout">
+          <div class="card obsidian-config-card">
+            <h3>Vault 本地直连设置</h3>
+            <p class="hint-text">支持 macOS（如 <code>/Users/name/Documents/Vault</code>）与 Windows（如 <code>D:\Notes\MyVault</code>）本地路径，一键写入带 YAML 属性、历史实体双向链接与原件附件的笔记。</p>
+            <div class="form-field"><label>Obsidian Vault 本地绝对路径</label><input type="text" id="obsVaultPath" placeholder="粘贴你的 Obsidian 知识库文件夹路径" /></div>
+            <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="form-field"><label>存放子文件夹</label><input type="text" id="obsSubfolder" placeholder="DocuLabSources" /></div>
+              <div class="form-field"><label>附件图片目录（相对或 /开头）</label><input type="text" id="obsAttachmentsDir" placeholder="attachments" /></div>
+            </div>
+            <div class="form-field">
+              <label>双语对照排版模板</label>
+              <select id="obsTemplate">
+                <option value="table">双语对照表格（推荐）</option>
+                <option value="callout">Obsidian Callout 卡片块</option>
+                <option value="interlinear">逐段上下交错排版</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>自定义汇总笔记名（可选，留空则自动归档）</label>
+              <input type="text" id="obsCustomNoteName" placeholder="留空：同 PDF 按 PDF 名汇总，同文件夹图片按文件夹名汇总" />
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="obsAppendMode" checked />
+              <span>累加同步模式（推荐：每次同步在原笔记末尾追加，绝不覆盖历史内容与研究笔记）</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="obsCopyImage" checked />
+              <span>同时复制原件扫描图至 Vault 的 <code>attachments/</code> 目录并内嵌</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="obsNotesOnly" />
+              <span>仅同步含个人笔记/摘录的页面（适合 MinerU 洗出的数百页大书，全文常驻本地数据库不拖慢 Vault）</span>
+            </label>
+            <div id="obsSyncStatusHint" class="obs-sync-hint">尚未同步至 Obsidian</div>
+            <div class="obs-actions">
+              <button class="btn btn-ai-primary" id="btnObsWriteVault"><svg class="ui-ic ui-ic-sm"><use href="#ic-sync"/></svg>同步当前文献</button>
+              <button class="btn btn-soft" id="btnObsSyncProject" title="增量同步当前项目全部已处理文献，并自动维护《项目名》_研究总览.md (MOC)"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>同步整项目 + 总览 MOC</button>
+              <button class="btn btn-ghost" id="btnObsOpenUri">obsidian:// 新建</button>
+              <button class="btn btn-ghost" id="btnObsCopyMd"><svg class="ui-ic ui-ic-sm"><use href="#ic-copy"/></svg>复制 Markdown</button>
+              <button class="btn btn-ghost" id="btnObsDownloadMd"><svg class="ui-ic ui-ic-sm"><use href="#ic-download"/></svg>下载 .md</button>
+              <button class="btn btn-ghost" id="btnObsExportBib" title="导出本项目标准 BibTeX 书目文件，可直接导入 Zotero / LaTeX"><svg class="ui-ic ui-ic-sm"><use href="#ic-book"/></svg>导出 BibTeX</button>
+              <button class="btn btn-ghost" id="btnObsExportRis" title="导出本项目标准 RIS 书目文件，可直接导入 Zotero / EndNote"><svg class="ui-ic ui-ic-sm"><use href="#ic-book"/></svg>导出 RIS</button>
+            </div>
+            <div id="obsSyncResult" class="status-banner hidden"></div>
+          </div>
+
+          <div class="card obsidian-preview-card">
+            <div class="card-header" style="gap:8px;flex-wrap:wrap;">
+              <div class="obs-seg-group" id="obsPreviewTargetGroup">
+                <button type="button" class="obs-seg-btn active" data-obs-target="doc">当前文献</button>
+                <button type="button" class="obs-seg-btn" data-obs-target="moc">项目总览 MOC</button>
+              </div>
+              <div class="btn-row" style="gap:6px;margin-left:auto;">
+                <div class="obs-seg-group" id="obsPreviewModeGroup">
+                  <button type="button" class="obs-seg-btn active" data-obs-mode="rendered">阅读预览</button>
+                  <button type="button" class="obs-seg-btn" data-obs-mode="source">Markdown 源码</button>
+                </div>
+                <button class="btn btn-ghost btn-xs" id="btnRefreshObsPreview"><svg class="ui-ic ui-ic-xs"><use href="#ic-sync"/></svg>刷新</button>
+              </div>
+            </div>
+            <div id="obsPreviewRendered" class="obs-rich-preview"></div>
+            <pre id="obsPreviewCode" class="md-preview hidden"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 4: PROVIDERS ==================== -->
+      <section class="view" id="view-providers">
+        <header class="topbar">
+          <div class="topbar-left"><h2 class="view-title">模型服务设置</h2></div>
+          <div class="topbar-right">
+            <div class="default-model-pickers">
+              <label class="inline-label">默认识别 (OCR)</label>
+              <select id="defaultOcrSelect" class="select-sm"></select>
+              <label class="inline-label">默认翻译 / 研读</label>
+              <select id="defaultTransSelect" class="select-sm"></select>
+            </div>
+          </div>
+        </header>
+
+        <div class="cherry-layout">
+          <div class="cherry-sidebar">
+            <input type="text" id="providerSearch" placeholder="搜索模型服务商..." />
+            <div class="provider-list" id="providerList"></div>
+            <button class="btn btn-soft full-width" id="btnAddCustomProvider"><svg class="ui-ic ui-ic-sm"><use href="#ic-plus"/></svg>添加自定义服务商</button>
+          </div>
+
+          <div class="cherry-detail">
+            <div class="card net-card">
+              <div class="net-row net-row-divider">
+                <span class="net-title">平台名称与头像</span>
+                <input type="text" id="appNameInput" class="select-sm" style="width:160px;" placeholder="平台名称（如 史师傅厨房）" />
+                <input type="text" id="appSubtitleInput" class="select-sm" style="width:185px;" placeholder="副标题（如 AI 史料研读工作台）" />
+                <button class="btn btn-soft btn-xs" id="btnSaveAppBranding">保存名称</button>
+                <button class="btn btn-ghost btn-xs" id="btnUploadBrandLogo" title="上传自定义 Logo 头像图片"><svg class="ui-ic ui-ic-xs"><use href="#ic-image"/></svg>更换头像</button>
+                <input type="file" id="brandLogoFileInput" accept="image/*" hidden />
+              </div>
+              <details class="adv-net-details" id="advNetDetails">
+                <summary class="adv-net-summary">高级网络设置（默认自动检测系统代理，国内直连与局域网服务自动绕过代理）</summary>
+                <div class="net-row" style="margin-top:8px;">
+                  <select id="proxyModeSelect" class="select-sm">
+                    <option value="auto">自动检测系统代理（失败自动回退直连，推荐）</option>
+                    <option value="direct">强制直连（不使用任何系统代理）</option>
+                    <option value="custom">手动指定代理地址</option>
+                  </select>
+                  <input type="text" id="customProxyInput" class="select-sm hidden" style="width:200px;" placeholder="http://localhost:7890" />
+                  <label class="checkbox-inline"><input type="checkbox" id="verifySslToggle" checked /><span>校验 SSL 证书</span></label>
+                  <button class="btn btn-soft btn-xs" id="btnSaveNetSettings">保存</button>
+                </div>
+              </details>
+            </div>
+
+            <div class="card" style="margin-top:14px;">
+              <div class="provider-detail-header">
+                <div>
+                  <h3 id="provDetailTitle">OpenAI</h3>
+                  <span class="badge badge-blue" id="provTypeBadge">OpenAI 兼容协议</span>
+                </div>
+                <div class="provider-header-actions">
+                  <label class="switch"><input type="checkbox" id="provEnabledToggle" /><span class="slider"></span></label>
+                  <button class="btn btn-danger-ghost btn-xs hidden" id="btnDeleteProvider">删除</button>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <label>API 密钥 (API Key)</label>
+                <div class="input-with-btn">
+                  <input type="password" id="provApiKey" placeholder="粘贴你的 API Key" autocomplete="off" />
+                  <button class="btn btn-ghost btn-xs" id="btnToggleKeyVis" title="显示/隐藏"><svg class="ui-ic ui-ic-xs"><use href="#ic-eye"/></svg></button>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <label>API 地址 (Base URL) <span class="label-hint">（末尾加 # 可强制使用精确路径，不自动补 /v1）</span></label>
+                <input type="text" id="provBaseUrl" placeholder="https://api.openai.com/v1" />
+                <div class="endpoint-preview" id="endpointPreview"></div>
+              </div>
+
+              <div class="form-field">
+                <label>接口协议类型</label>
+                <select id="provApiType">
+                  <option value="openai">OpenAI 兼容协议（支持 OpenAI、DeepSeek、百炼、硅基流动及绝大多数中转站）</option>
+                  <option value="anthropic">Anthropic Claude 原生协议</option>
+                  <option value="gemini">Google Gemini 原生协议</option>
+                  <option value="paddleocr">飞桨 PaddleOCR 官方 API 协议（AI Studio 文档解析，自动接力大模型翻译）</option>
+                  <option value="mineru">MinerU 文档解析协议（支持官方云端 mineru.net、自建 4.x /v1/file_parse 与旧版 /file_parse）</option>
+                </select>
+              </div>
+
+
+
+              <div class="test-bar">
+                <label class="inline-label">测试模型：</label>
+                <select id="testModelSelect" class="select-sm" style="min-width:200px;"></select>
+                <button class="btn btn-ai-primary btn-xs" id="btnTestProvider"><svg class="ui-ic ui-ic-xs"><use href="#ic-bolt"/></svg>测试连接并自动保存</button>
+                <button class="btn btn-soft btn-xs" id="btnSaveProvider"><svg class="ui-ic ui-ic-xs"><use href="#ic-save"/></svg>仅保存配置</button>
+              </div>
+              <div id="testConnStatus" class="test-status hidden"></div>
+            </div>
+
+            <div class="card" style="margin-top:14px;">
+              <div class="card-header">
+                <h3>模型管理 <span class="label-hint">（测试通过自动加入侧栏；也可手动勾选或取消「已测通」状态）</span></h3>
+                <div class="btn-row">
+                  <button class="btn btn-soft btn-xs" id="btnFetchModels"><svg class="ui-ic ui-ic-xs"><use href="#ic-sync"/></svg>拉取远程模型</button>
+                  <button class="btn btn-primary btn-xs" id="btnAddModelModal"><svg class="ui-ic ui-ic-xs"><use href="#ic-plus"/></svg>手动添加模型</button>
+                </div>
+              </div>
+              <div class="models-list" id="modelsList"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="exportModal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>导出双语对照文本（含档案来源标注）</h3>
+        <button class="icon-btn" id="btnCloseExport">✕</button>
+      </div>
+      <div class="export-grid">
+        <button class="export-card" data-fmt="markdown"><div class="export-icon"><svg class="ui-ic ui-ic-lg"><use href="#ic-file"/></svg></div><div class="export-title">当前文献 Markdown (.md)</div><div class="export-sub">含档案来源、页码标注、YAML 与双语对照</div></button>
+        <button class="export-card" data-fmt="project_md"><div class="export-icon"><svg class="ui-ic ui-ic-lg"><use href="#ic-library"/></svg></div><div class="export-title">整项目合并 Markdown (.md)</div><div class="export-sub">将本项目所有档案汇总为一份带来源的对照文档</div></button>
+        <button class="export-card" data-fmt="html"><div class="export-icon"><svg class="ui-ic ui-ic-lg"><use href="#ic-globe"/></svg></div><div class="export-title">双语对照网页 (.html)</div><div class="export-sub">含来源列，可直接打印 PDF 或用 Word 打开</div></button>
+        <button class="export-card" data-fmt="csv"><div class="export-icon"><svg class="ui-ic ui-ic-lg"><use href="#ic-table"/></svg></div><div class="export-title">结构化表格 (.csv)</div><div class="export-sub">含内容来源、原文、译文与校注，适合 Excel</div></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="batchModal">
+    <div class="modal-box" style="width:560px;">
+      <div class="modal-header">
+        <h3 class="inline-ic-title"><svg class="ui-ic"><use href="#ic-bolt"/></svg>批量识别与对照翻译（防限流队列）</h3>
+        <button class="icon-btn" id="btnCloseBatch">✕</button>
+      </div>
+      <div class="form-field">
+        <label>批处理范围</label>
+        <input type="hidden" id="batchScopeSelect" value="current_doc" />
+        <div class="batch-scope-grid" id="batchScopeGrid">
+          <button type="button" class="batch-scope-btn active" data-scope="current_doc" title="仅处理当前打开的这份 PDF 或图片">当前文献</button>
+          <button type="button" class="batch-scope-btn" data-scope="current_folder" id="btnScopeFolder" title="处理当前文献所属文件夹内的未处理图片/PDF">当前文件夹</button>
+          <button type="button" class="batch-scope-btn" data-scope="unprocessed" title="处理当前项目内所有尚未识别的文件">本项目未处理</button>
+          <button type="button" class="batch-scope-btn" data-scope="all_docs" title="重新处理当前项目内的全部文件">本项目全部</button>
+        </div>
+      </div>
+      <div class="form-field" id="pdfBatchModeWrap">
+        <label>处理引擎模式（悬停或点击查看说明）</label>
+        <input type="hidden" id="pdfBatchModeSelect" value="vlm_pages" />
+        <div class="pdf-mode-grid" id="pdfBatchModeGrid">
+          <button type="button" class="pdf-mode-card active" data-mode="vlm_pages" data-desc="通用模式：逐页/逐图调用视觉大模型识别，完整保留手写眉批、涂改与印章。" title="通用模式：逐页/逐图调用视觉大模型识别，完整保留手写眉批、涂改与印章。"><svg class="ui-ic ui-ic-sm"><use href="#ic-eye"/></svg>逐页视觉模型</button>
+          <button type="button" class="pdf-mode-card" data-mode="pdf_text_layer" data-desc="纯本地零成本秒提：适合自带可选文字层的电子版 PDF（多文件批处理时自动跳过纯图片）。" title="纯本地零成本秒提：适合自带可选文字层的电子版 PDF（多文件批处理时自动跳过纯图片）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-bolt"/></svg>提取原生文字层</button>
+          <button type="button" class="pdf-mode-card" data-mode="async_clean_mineru" data-desc="推荐扫描专著与双栏论文：MinerU 高速解析（PDF 超 80 页自动分批、单批超时 15 分钟、即时入库，图片亦支持）。" title="推荐扫描专著与双栏论文：MinerU 高速解析（PDF 超 80 页自动分批、单批超时 15 分钟、即时入库，图片亦支持）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>MinerU 整本清洗</button>
+          <button type="button" class="pdf-mode-card" data-mode="async_clean_paddle" data-desc="备用清洗引擎：飞桨 PaddleOCR-VL 解析清晰印刷体 PDF 与图片（PDF 超 100 页自动分批、超时 15 分钟）。" title="备用清洗引擎：飞桨 PaddleOCR-VL 解析清晰印刷体 PDF 与图片（PDF 超 100 页自动分批、超时 15 分钟）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>飞桨 OCR 清洗</button>
+          <button type="button" class="pdf-mode-card" data-mode="translate_range" data-desc="按页码范围精译：针对已完成 OCR 或 MinerU 清洗的大书，仅翻译指定章节页码（如 45-68），省时省 Token。" title="按页码范围精译：针对已完成 OCR 或 MinerU 清洗的大书，仅翻译指定章节页码（如 45-68）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-globe"/></svg>指定页码精译</button>
+        </div>
+        <div class="mineru-channel-bar hidden" id="batchPageRangeWrap">
+          <span class="mineru-channel-label">翻译页码范围</span>
+          <input type="text" id="batchPageRangeInput" class="select-sm" style="flex:1;" placeholder="如 45-68 或 1,3,5-10（留空则翻译当前文献全部未译页）" />
+        </div>
+        <div class="pdf-mode-desc" id="pdfBatchModeDesc">通用模式：逐页/逐图调用视觉大模型识别，完整保留手写眉批、涂改与印章。</div>
+        <div class="mineru-channel-bar hidden" id="mineruChannelWrap">
+          <span class="mineru-channel-label">MinerU 渠道</span>
+          <select id="batchMineruChannelSelect" class="select-sm" title="选择使用本地/局域网 MinerU 或云端 MinerU API"></select>
+          <select id="batchMineruModelSelect" class="select-sm" title="选择解析档位或模型版本"></select>
+        </div>
+        <label class="checkbox-row" id="batchAutoTransWrap" style="margin-top:8px;margin-bottom:2px;">
+          <input type="checkbox" id="batchAutoTranslateAfterClean" />
+          <span>提取/识别原文后，自动按防限流间隔逐页精译（不勾选则仅存原文，之后「看哪页译哪页」）</span>
+        </label>
+      </div>
+      <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr;">
+        <div class="form-field">
+          <label>每页/图间隔 (秒)</label>
+          <input type="text" id="batchDelaySec" value="3" />
+        </div>
+        <div class="form-field">
+          <label>每处理 N 页休息</label>
+          <input type="text" id="batchPauseEvery" value="5" />
+        </div>
+        <div class="form-field">
+          <label>休息时长 (秒)</label>
+          <input type="text" id="batchPauseSec" value="15" />
+        </div>
+      </div>
+      <p class="hint-text">为避免远程大模型触发限流或封锁，系统会在每页之间自动停顿，并在每处理 N 页后自动冷却休息。</p>
+      <div class="batch-progress-wrap">
+        <div class="batch-bar-bg"><div class="batch-bar-fill" id="batchBarFill" style="width:0%;"></div></div>
+        <div class="batch-status-text" id="batchStatusText">就绪，点击「开始批量处理」启动队列。</div>
+      </div>
+      <div class="batch-log" id="batchLog"></div>
+      <div class="btn-row" style="margin-top:14px;justify-content:space-between;flex-wrap:wrap;">
+        <button class="btn btn-ghost hidden" id="btnMinimizeBatch" title="收起窗口到后台继续跑，可自由阅读其他文献"><svg class="ui-ic ui-ic-sm"><use href="#ic-minimize"/></svg>后台运行（去读其他文献）</button>
+        <div class="btn-row" style="margin-left:auto;">
+          <button class="btn btn-ai-primary" id="btnStartBatch"><svg class="ui-ic ui-ic-sm"><use href="#ic-play"/></svg>开始批量处理</button>
+          <button class="btn btn-soft hidden" id="btnPauseBatch">暂停</button>
+          <button class="btn btn-danger-ghost hidden" id="btnStopBatch">终止队列</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="deleteDocModal">
+    <div class="modal-box" style="width:460px;">
+      <div class="modal-header">
+        <h3 class="inline-ic-title"><svg class="ui-ic"><use href="#ic-trash"/></svg>删除文献</h3>
+        <button class="icon-btn" id="btnCloseDeleteDoc">✕</button>
+      </div>
+      <p id="deleteDocTargetText" style="font-size:13.5px;font-weight:600;color:var(--text-main);margin-bottom:10px;"></p>
+      <label class="checkbox-row" id="deleteDocKeepWrap" style="background:var(--surface-tint);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:8px 0;">
+        <input type="checkbox" id="chkDeleteProcessedInfo" checked />
+        <span>一并删除这份文件的处理信息（已识别原文、译文、校注与个人研究笔记）</span>
+      </label>
+      <p class="hint-text" id="deleteDocHint">勾选将彻底删除整条文献记录与原件；取消勾选则仅移除导入的原件文件以释放空间，保留已处理的文本与笔记供后续查阅和本地知识库检索。</p>
+      <div class="btn-row" style="margin-top:14px;justify-content:flex-end;">
+        <button class="btn btn-ghost" id="btnCancelDeleteDoc">取消</button>
+        <button class="btn btn-danger-solid" id="btnConfirmDeleteDoc">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="moveDocModal">
+    <div class="modal-box" style="width:440px;">
+      <div class="modal-header">
+        <h3 class="inline-ic-title"><svg class="ui-ic"><use href="#ic-folder"/></svg>转移文献到其他项目</h3>
+        <button class="icon-btn" id="btnCloseMoveDoc">✕</button>
+      </div>
+      <p id="moveDocTargetText" style="font-size:13.5px;font-weight:600;color:var(--text-main);margin-bottom:12px;"></p>
+      <div class="form-field">
+        <label>选择目标研究项目知识库</label>
+        <select id="moveTargetProjectSelect"></select>
+      </div>
+      <p class="hint-text">转移将把原件文件以及全部已识别原文、译文、校注与个人研究笔记一并归入目标项目，原有内容零丢失。</p>
+      <div class="btn-row" style="margin-top:14px;justify-content:flex-end;">
+        <button class="btn btn-ghost" id="btnCancelMoveDoc">取消</button>
+        <button class="btn btn-primary" id="btnConfirmMoveDoc">确认转移</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sel-float-bar hidden" id="selectionFloatBar">
+    <button class="sel-float-btn primary" id="btnSelCite"><svg class="ui-ic ui-ic-xs"><use href="#ic-quote"/></svg>引用此处</button>
+    <button class="sel-float-btn" id="btnSelAskQa"><svg class="ui-ic ui-ic-xs"><use href="#ic-chat"/></svg>问助手</button>
+    <button class="sel-float-btn" id="btnSelToNote"><svg class="ui-ic ui-ic-xs"><use href="#ic-pin"/></svg>摘入笔记</button>
+    <button class="sel-float-btn" id="btnSelToGlossary"><svg class="ui-ic ui-ic-xs"><use href="#ic-bookmark"/></svg>存为术语</button>
+  </div>
+
+  <!-- Quick Glossary Modal (v3.4) -->
+  <div class="modal-backdrop hidden" id="quickGlossaryModal">
+    <div class="modal-box" style="width:420px;">
+      <div class="modal-header">
+        <h3 class="inline-ic-title"><svg class="ui-ic ui-ic-sm"><use href="#ic-bookmark"/></svg>存入当前项目术语表</h3>
+        <button class="icon-btn" id="btnCloseQuickGlossary">✕</button>
+      </div>
+      <div class="form-field">
+        <label>原文专名 / 术语</label>
+        <input type="text" id="qgSourceInput" placeholder="例如：Zollverein / 军机处" />
+      </div>
+      <div class="form-field">
+        <label>统一标准译名</label>
+        <input type="text" id="qgTargetInput" placeholder="例如：德意志关税同盟" />
+      </div>
+      <div class="form-field">
+        <label>历史释义 / 语境备注（可选）</label>
+        <input type="text" id="qgNoteInput" placeholder="简明说明，后续翻译将自动遵循此译法" />
+      </div>
+      <div class="btn-row" style="justify-content:flex-end;margin-top:12px;">
+        <button class="btn btn-ghost" id="btnCancelQuickGlossary">取消</button>
+        <button class="btn btn-primary" id="btnConfirmQuickGlossary">加入术语表</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="citePopoverModal">
+    <div class="modal-box" style="width:540px;">
+      <div class="modal-header">
+        <h3 class="inline-ic-title"><svg class="ui-ic"><use href="#ic-quote"/></svg>学术脚注引用</h3>
+        <button class="icon-btn" id="btnCloseCiteModal">✕</button>
+      </div>
+      <div class="cite-quote-excerpt hidden" id="citeQuoteExcerpt"></div>
+      <div class="form-grid" style="grid-template-columns:1fr 140px;gap:10px;">
+        <div class="form-field" style="margin-bottom:8px;">
+          <label>引用格式规范</label>
+          <select id="citeStyleSelect">
+            <option value="lishi">《历史研究》注释规范</option>
+            <option value="chicago">芝加哥手册第 17 版 (Chicago 17th)</option>
+          </select>
+        </div>
+        <div class="form-field" style="margin-bottom:8px;">
+          <label>引用页码（可微调）</label>
+          <input type="text" id="citePageInput" placeholder="如 42 或 42-43" />
+        </div>
+      </div>
+      <div class="form-field" style="margin-bottom:10px;">
+        <label>脚注预览（可直接复制粘贴至论文或 Word）</label>
+        <div class="cite-preview-box" id="citeFootnotePreview"></div>
+      </div>
+      <div class="btn-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <button class="btn btn-ghost btn-xs" id="btnCiteEditBib"><svg class="ui-ic ui-ic-xs"><use href="#ic-edit"/></svg>编辑 / 联网补全书目</button>
+        <div class="btn-row" style="gap:6px;">
+          <button class="btn btn-soft btn-xs" id="btnCiteAppendNote"><svg class="ui-ic ui-ic-xs"><use href="#ic-pin"/></svg>摘入本页笔记</button>
+          <button class="btn btn-soft btn-xs" id="btnCiteCopyQuoteAndNote"><svg class="ui-ic ui-ic-xs"><use href="#ic-copy"/></svg>复制引文+脚注</button>
+          <button class="btn btn-ai-primary btn-xs" id="btnCiteCopyFootnote"><svg class="ui-ic ui-ic-xs"><use href="#ic-copy"/></svg>复制脚注</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="bibEditorModal">
+    <div class="modal-box bib-modal-box">
+      <div class="modal-header">
+        <h3 class="inline-ic-title"><svg class="ui-ic"><use href="#ic-book"/></svg>书目信息与印刷页码校准</h3>
+        <button class="icon-btn" id="btnCloseBibModal">✕</button>
+      </div>
+      <div class="form-field" style="margin-bottom:8px;">
+        <label>联网自动补全（免费直连 Crossref / Open Library，输入书名、篇名、DOI 或 ISBN）</label>
+        <div class="input-with-btn">
+          <input type="text" id="bibLookupQuery" placeholder="例如：书名 / 论文标题 / 10.xxxx/xxxx / ISBN" />
+          <button class="btn btn-primary btn-xs" id="btnBibWebLookup"><svg class="ui-ic ui-ic-xs"><use href="#ic-search"/></svg>联网直查</button>
+          <button class="btn btn-soft btn-xs" id="btnBibExtractPage" title="让视觉模型识读左侧当前页（如扉页或版权页）提取出版信息"><svg class="ui-ic ui-ic-xs"><use href="#ic-eye"/></svg>识读当前扉页</button>
+        </div>
+      </div>
+      <div class="bib-cand-list hidden" id="bibCandList"></div>
+      <div class="form-grid" style="gap:9px;">
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>文献分类</label>
+          <select id="bibCategory">
+            <option value="book">书籍 / 专著</option>
+            <option value="article">期刊论文 / 文章</option>
+            <option value="archive">原始档案 / 手稿</option>
+            <option value="visual">历史图像 / 地图照片</option>
+          </select>
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>作者 / 编者</label>
+          <input type="text" id="bibAuthor" placeholder="如：陈寅恪 或 Mark Twain" />
+        </div>
+        <div class="form-field full" style="margin-bottom:4px;">
+          <label>书名 / 篇名</label>
+          <input type="text" id="bibTitle" placeholder="完整书名或文章标题" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>译者（如有）</label>
+          <input type="text" id="bibTranslator" placeholder="可选" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>出版年份 / 文献日期</label>
+          <input type="text" id="bibYear" placeholder="如：2018 或 1812年3月14日" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>出版社（书籍）</label>
+          <input type="text" id="bibPublisher" placeholder="如：中华书局 / Oxford University Press" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>出版地</label>
+          <input type="text" id="bibPlace" placeholder="如：北京 / London" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>期刊名（文章）</label>
+          <input type="text" id="bibJournal" placeholder="如：历史研究 / Past &amp; Present" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>卷 / 期（文章）</label>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="bibVolume" placeholder="卷" style="width:50%;" />
+            <input type="text" id="bibIssue" placeholder="期" style="width:50%;" />
+          </div>
+        </div>
+        <div class="form-field full" style="margin-bottom:4px;">
+          <label>档案馆 / 全宗档号（原始档案或图像）</label>
+          <input type="text" id="bibArchiveInfo" placeholder="如：中国第一历史档案馆藏，军机处录副奏折，档号 03-xxxx" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>DOI / ISBN（可选）</label>
+          <input type="text" id="bibDoiIsbn" placeholder="DOI 或 ISBN" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>原书印刷页码偏移（原书页 = PDF页 + 偏移）</label>
+          <input type="number" id="bibPageOffset" value="0" placeholder="例如 PDF第15页=原书第1页，填 -14" />
+        </div>
+      </div>
+      <div class="form-field" style="margin-top:8px;margin-bottom:10px;">
+        <label>参考文献预览（《历史研究》 / Chicago 17th）</label>
+        <div class="cite-preview-box" id="bibLivePreview" style="font-size:12px;"></div>
+      </div>
+      <label class="checkbox-row" style="margin:4px 0 10px;">
+        <input type="checkbox" id="chkBibAutoRename" checked />
+        <span>保存时同步将书籍/论文显示名规范为「作者-书名或篇名-年份」</span>
+      </label>
+      <div class="btn-row" style="justify-content:flex-end;gap:8px;">
+        <button class="btn btn-ghost" id="btnCancelBibModal">取消</button>
+        <button class="btn btn-primary" id="btnSaveBibModal"><svg class="ui-ic ui-ic-sm"><use href="#ic-save"/></svg>保存书目信息</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="aboutModal">
+    <div class="modal-box about-modal-box">
+      <div class="modal-header">
+        <h3>关于本平台</h3>
+        <button class="icon-btn" id="btnCloseAboutModal">✕</button>
+      </div>
+      <div class="about-hero">
+        <img class="about-logo" id="aboutLogoImg" src="/api/brand-logo?v=3.2.2" alt="Logo" />
+        <div class="about-title" id="aboutBrandTitle">史师傅厨房 · DocuLab</div>
+        <div class="about-sub" id="aboutBrandSub">AI 史料研读工作台</div>
+        <span class="about-ver-pill" id="aboutVersionText">Version 3.5.3</span>
+      </div>
+      <div class="about-meta-card">
+        <div class="about-meta-row" id="aboutDeveloperText">Developed by Devin Shi, with assistance of AI</div>
+        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-03</div>
+      </div>
+      <div class="about-disclaimer-card" id="aboutDisclaimerCard">
+        <p class="about-disclaimer-zh"><strong>免责声明：</strong>本平台是供学者、学生进行学术研究的辅助平台，仅可在不以营利为目的学术研究和教学中提供有限参考。对于平台处理文档内容的结果，使用者须自行甄别可能存在的错漏、误读或其他与原始文件内容不符之处。</p>
+        <p class="about-disclaimer-en"><strong>Disclaimer:</strong> This platform is an auxiliary tool designed for scholars and students, intended solely for limited reference in non-commercial academic research and teaching. Users are solely responsible for independently verifying all outputs generated by the platform for potential errors, omissions, misreadings, or any other discrepancies from the original source materials.</p>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="batch-mini-pill hidden" id="batchMiniPill" title="点击展开批量处理进度窗口">
+    <span class="batch-mini-dot"></span>
+    <span class="batch-mini-text" id="batchMiniText">后台批量处理中...</span>
+    <span class="batch-mini-pct" id="batchMiniPct">0%</span>
+  </button>
+
+  <div class="batch-done-popup hidden" id="batchDonePopup">
+    <div class="batch-done-head">
+      <span class="batch-done-title" id="batchDoneTitle">批量处理已完成</span>
+      <button type="button" class="icon-btn" id="btnCloseBatchDone" style="width:22px;height:22px;font-size:11px;">✕</button>
+    </div>
+    <div class="batch-done-msg" id="batchDoneMsg"></div>
+    <div class="batch-done-actions">
+      <button type="button" class="btn btn-ai-primary btn-xs" id="btnBatchDoneOpen">立即打开查看</button>
+      <button type="button" class="btn btn-ghost btn-xs" id="btnBatchDoneDismiss">知道了</button>
+    </div>
+  </div>
+
+  <div class="loading-overlay hidden" id="loadingOverlay">
+    <div class="loading-card">
+      <div class="spinner"></div>
+      <div class="loading-text" id="loadingText">正在处理...</div>
+    </div>
+  </div>
+  <div class="ctx-menu hidden" id="modelCtxMenu"></div>
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/app.js?v=3.5.3"></script>
+</body>
+</html>
