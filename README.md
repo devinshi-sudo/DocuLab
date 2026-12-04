@@ -37,7 +37,7 @@
 
 #### 方式二：克隆源码运行
 ```bash
-git clone <你的 GitHub 仓库地址>
+git clone <https://github.com/devinshi-sudo/DocuLab>
 cd DocuLab
 python3 DocuLab.py
 ```
@@ -94,4 +94,4 @@ python3 DocuLab.py
 
 如果你的学术研究、论文写作或课程教学中使用了本工具，欢迎在致谢或工具说明中参考如下格式标注：
 
-> Devin Shi. *DocuLab (史师傅厨房 · AI 史料研读工作台)*, Version 3.5.3, 2026. Available at: `<GitHub 仓库链接>`
+> Devin Shi. *DocuLab (史师傅厨房 · AI 史料研读工作台)*, Version 3.5.3, 2026. Available at: `<https://github.com/devinshi-sudo/DocuLab>`
