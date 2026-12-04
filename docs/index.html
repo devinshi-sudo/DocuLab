@@ -514,8 +514,8 @@
     // Showcase tabs (auto-loads ./screenshots/*.png if present; falls back cleanly to built-in UI preview)
     const tabs = {
       workbench: {
-        img: "./screenshots/1-workbench.png",
-        caption: "文献研读层：左侧原件高清预览，右侧左右双语对照、统一全能页码胶囊与底部联动校注/笔记（可替换为你自己的实机截图 docs/screenshots/1-workbench.png）。",
+        img: "https://github.com/user-attachments/assets/dd33fa68-702e-472f-a0d1-77f89a03a907",
+        caption: "文献研读层：左侧原件高清预览，右侧左右双语对照、统一全能页码胶囊与底部联动校注/笔记（点击图片可查看大图）。",
         mock: `
           <div class="mock-ui">
             <div class="mock-topbar">
@@ -556,8 +556,8 @@
           </div>`
       },
       projects: {
-        img: "./screenshots/2-projects.png",
-        caption: "项目记忆层：按研究课题管理领域指令、专属术语表、跨文献实体索引与个人笔记总览（可放实机截图至 docs/screenshots/2-projects.png）。",
+        img: "https://github.com/user-attachments/assets/e4f7cd7e-2ba2-493c-b42c-545ad4de298e",
+        caption: "项目记忆层：按研究课题管理领域指令、专属术语表、跨文献实体索引与个人笔记总览（点击图片可查看大图）。",
         mock: `
           <div class="mock-ui">
             <div class="mock-topbar">
@@ -577,8 +577,8 @@
           </div>`
       },
       obsidian: {
-        img: "./screenshots/3-obsidian.png",
-        caption: "知识同步层：主题统一的 Obsidian 阅读预览、按笔记增量同步、项目总览 MOC 与 BibTeX / RIS 导出（可放实机截图至 docs/screenshots/3-obsidian.png）。",
+        img: "https://github.com/user-attachments/assets/bb68ebe3-f8da-418d-a565-1340dbcb9fd2",
+        caption: "知识同步层：主题统一的 Obsidian 阅读预览、按笔记增量同步、项目总览 MOC 与 BibTeX / RIS 导出（点击图片可查看大图）。",
         mock: `
           <div class="mock-ui">
             <div class="mock-topbar">
@@ -609,6 +609,9 @@
       cap.textContent = cfg.caption;
       const img = new Image();
       img.alt = key;
+      img.style.cursor = "zoom-in";
+      img.title = "点击在新标签页查看高清原图";
+      img.onclick = () => window.open(cfg.img, "_blank", "noopener");
       img.onload = () => {
         frame.innerHTML = "";
         frame.appendChild(img);
