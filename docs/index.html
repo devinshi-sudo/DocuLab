@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocuLab · 史师傅厨房 — AI 史料研读工作台</title>
+  <meta name="description" content="面向历史学与人文社科研究者的零依赖、跨平台（macOS & Windows）、本地优先 AI 文献与史料研读工作台。" />
+  <style>
+    :root {
+      --bg-canvas: #e5effa;
+      --bg-surface: #ffffff;
+      --bg-soft: #d5e6f8;
+      --bg-soft-hover: #c3dcf5;
+      --surface-tint: #eef5fc;
+      --surface-tint-2: #e3eef9;
+      --border: rgba(30, 74, 128, 0.11);
+      --text-main: #14263d;
+      --text-sub: #47627f;
+      --text-muted: #728ca6;
+      --primary: #1a5bc4;
+      --primary-hover: #1449a0;
+      --primary-soft: #d7e7fb;
+      --success: #129468;
+      --shadow-sm: 0 2px 10px rgba(15, 35, 60, 0.06);
+      --shadow-md: 0 12px 32px rgba(15, 35, 60, 0.09);
+      --serif: "Cambria", "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+      --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+
+    body[data-theme="sage"] {
+      --bg-canvas: #e2f0e8;
+      --bg-surface: #ffffff;
+      --bg-soft: #cde5d7;
+      --bg-soft-hover: #badac7;
+      --surface-tint: #ecf5f0;
+      --surface-tint-2: #dfeee6;
+      --border: rgba(20, 88, 62, 0.11);
+      --text-main: #152e25;
+      --text-sub: #406154;
+      --text-muted: #6c8b7e;
+      --primary: #126b4d;
+      --primary-hover: #0d543c;
+      --primary-soft: #d2ebde;
+    }
+
+    body[data-theme="warm"] {
+      --bg-canvas: #f4ebdc;
+      --bg-surface: #fffdf9;
+      --bg-soft: #eadbc4;
+      --bg-soft-hover: #dfc9a9;
+      --surface-tint: #faf4ea;
+      --surface-tint-2: #f1e6d6;
+      --border: rgba(122, 78, 32, 0.12);
+      --text-main: #332418;
+      --text-sub: #66513e;
+      --text-muted: #937d68;
+      --primary: #9e5a1f;
+      --primary-hover: #7f4615;
+      --primary-soft: #efe0cb;
+    }
+
+    body[data-theme="dark"] {
+      --bg-canvas: #12161e;
+      --bg-surface: #191f2a;
+      --bg-soft: #222a38;
+      --bg-soft-hover: #2b3547;
+      --surface-tint: #1d2431;
+      --surface-tint-2: #181e29;
+      --border: rgba(148, 174, 210, 0.14);
+      --text-main: #e4eaf2;
+      --text-sub: #a0b0c6;
+      --text-muted: #7486a0;
+      --primary: #5c9cf8;
+      --primary-hover: #3d82ec;
+      --primary-soft: #1d2d45;
+      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+      --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--sans);
+      background: var(--bg-canvas);
+      color: var(--text-main);
+      line-height: 1.7;
+      font-size: 15px;
+      -webkit-font-smoothing: antialiased;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    a { color: var(--primary); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Top Navigation */
+    .navbar {
+      position: sticky; top: 0; z-index: 50;
+      background: color-mix(in srgb, var(--surface-tint) 88%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: 1080px; margin: 0 auto; padding: 12px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text-main); text-decoration: none; }
+    .brand:hover { text-decoration: none; }
+    .brand-mark {
+      width: 32px; height: 32px; border-radius: 9px;
+      background: var(--primary); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-family: var(--serif); font-size: 17px; font-weight: 700;
+      box-shadow: var(--shadow-sm);
+    }
+    .brand-text { display: flex; flex-direction: column; line-height: 1.2; }
+    .brand-name { font-size: 15px; letter-spacing: -0.01em; }
+    .brand-sub { font-size: 11px; color: var(--text-muted); font-weight: 500; }
+
+    .nav-links { display: flex; align-items: center; gap: 18px; font-size: 13.5px; font-weight: 500; }
+    .nav-links a { color: var(--text-sub); }
+    .nav-links a:hover { color: var(--primary); text-decoration: none; }
+
+    .theme-pills {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: var(--bg-soft); padding: 3px; border-radius: 999px;
+    }
+    .theme-pill {
+      border: none; background: transparent; color: var(--text-sub);
+      font-size: 11.5px; font-weight: 600; padding: 4px 9px; border-radius: 999px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+      transition: background 0.14s, color 0.14s;
+    }
+    .theme-pill.active { background: var(--bg-surface); color: var(--primary); box-shadow: var(--shadow-sm); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .dot-blue { background: #1a5bc4; }
+    .dot-sage { background: #126b4d; }
+    .dot-warm { background: #9e5a1f; }
+    .dot-dark { background: #1e293b; border: 1px solid #64748b; }
+
+    /* Layout Container */
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+    /* Hero */
+    .hero { padding: 68px 0 46px; text-align: center; }
+    .hero-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 14px; border-radius: 999px;
+      background: var(--bg-soft); color: var(--primary);
+      font-size: 12.5px; font-weight: 600; margin-bottom: 20px;
+    }
+    .hero h1 {
+      font-family: var(--serif); font-size: clamp(32px, 5vw, 46px);
+      line-height: 1.24; font-weight: 700; letter-spacing: -0.01em;
+      color: var(--text-main); margin-bottom: 16px;
+    }
+    .hero-lead {
+      max-width: 680px; margin: 0 auto 28px;
+      font-size: 16.5px; color: var(--text-sub); line-height: 1.75;
+    }
+    .hero-actions {
+      display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap;
+      margin-bottom: 28px;
+    }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      height: 44px; padding: 0 22px; border-radius: 10px;
+      font-size: 14.5px; font-weight: 600; cursor: pointer; border: none;
+      text-decoration: none; transition: transform 0.12s ease, background 0.14s ease, box-shadow 0.14s ease;
+    }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); }
+    .btn-primary { background: var(--primary); color: #ffffff; box-shadow: var(--shadow-sm); }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-soft { background: var(--bg-surface); color: var(--text-main); box-shadow: var(--shadow-sm); }
+    .btn-soft:hover { background: var(--surface-tint); color: var(--primary); }
+    .btn-ghost { background: transparent; color: var(--text-sub); }
+    .btn-ghost:hover { background: var(--bg-soft); color: var(--primary); }
+
+    .hero-facts {
+      display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap;
+      font-size: 13px; color: var(--text-muted); font-weight: 500;
+    }
+    .hero-facts span { display: inline-flex; align-items: center; gap: 6px; }
+    .hero-facts i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); opacity: 0.65; }
+
+    /* Sections */
+    .section { padding: 40px 0; }
+    .section-head { text-align: center; max-width: 660px; margin: 0 auto 28px; }
+    .section-eyebrow {
+      font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--primary); margin-bottom: 6px;
+    }
+    .section-title { font-family: var(--serif); font-size: 26px; font-weight: 700; color: var(--text-main); margin-bottom: 8px; }
+    .section-sub { font-size: 14.5px; color: var(--text-sub); }
+
+    /* Showcase / Preview */
+    .showcase-card {
+      background: var(--bg-surface); border-radius: 16px; padding: 18px;
+      box-shadow: var(--shadow-md);
+    }
+    .showcase-tabs {
+      display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 16px; flex-wrap: wrap;
+    }
+    .sc-tab {
+      border: none; background: var(--surface-tint); color: var(--text-sub);
+      padding: 7px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .sc-tab.active { background: var(--primary); color: #fff; }
+    .showcase-frame {
+      border-radius: 12px; overflow: hidden; background: var(--surface-tint);
+      min-height: 360px; display: flex; align-items: center; justify-content: center;
+      position: relative;
+    }
+    .showcase-frame img { width: 100%; height: auto; display: block; border-radius: 10px; }
+
+    /* Clean Built-in Schematic Preview (shown automatically when real PNG screenshots aren't added yet) */
+    .mock-ui { width: 100%; padding: 18px; display: flex; flex-direction: column; gap: 12px; text-align: left; }
+    .mock-topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 10px 14px; border-radius: 10px; background: var(--bg-surface);
+    }
+    .mock-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .mock-pill {
+      padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      background: var(--bg-soft); color: var(--text-main);
+    }
+    .mock-pill.primary { background: var(--primary); color: #fff; }
+    .mock-split { display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; }
+    .mock-pane {
+      background: var(--bg-surface); border-radius: 10px; padding: 16px;
+      min-height: 250px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .mock-pane.scan { background: var(--surface-tint-2); }
+    .mock-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+    .mock-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; flex: 1; }
+    .mock-prose { font-family: var(--serif); font-size: 13.5px; line-height: 1.78; color: var(--text-main); }
+    .mock-note {
+      padding: 9px 12px; border-radius: 8px; background: var(--surface-tint);
+      font-size: 12px; color: var(--text-sub);
+    }
+    .mock-caption {
+      text-align: center; font-size: 12px; color: var(--text-muted); margin-top: 10px;
+    }
+
+    /* 3-Layer Pillars Grid */
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .card {
+      background: var(--bg-surface); border-radius: 14px; padding: 24px 22px;
+      box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-num {
+      font-family: var(--serif); font-size: 13px; font-weight: 700;
+      color: var(--primary); background: var(--primary-soft);
+      width: fit-content; padding: 2px 10px; border-radius: 999px;
+    }
+    .card h3 { font-family: var(--serif); font-size: 18.5px; font-weight: 700; color: var(--text-main); }
+    .card p { font-size: 13.8px; color: var(--text-sub); line-height: 1.68; }
+    .card ul { list-style: none; display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+    .card li { font-size: 13.5px; color: var(--text-sub); padding-left: 16px; position: relative; }
+    .card li::before {
+      content: ""; position: absolute; left: 0; top: 9px;
+      width: 6px; height: 6px; border-radius: 50%; background: var(--primary); opacity: 0.7;
+    }
+
+    /* Quick Start */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+    .step-list { list-style: none; display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+    .step-list li { display: flex; gap: 10px; align-items: flex-start; font-size: 13.8px; color: var(--text-sub); }
+    .step-idx {
+      width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+      background: var(--primary-soft); color: var(--primary);
+      font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+      margin-top: 2px;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px; background: var(--surface-tint); color: var(--primary);
+      padding: 2px 6px; border-radius: 5px;
+    }
+
+    /* Notice / Citation / Footer */
+    .notice-box {
+      background: var(--bg-surface); border-radius: 14px; padding: 24px 26px;
+      box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 14px;
+    }
+    .cite-box {
+      background: var(--surface-tint); border-radius: 10px; padding: 14px 16px;
+      font-family: var(--serif); font-size: 14px; color: var(--text-main);
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    }
+    .btn-copy {
+      height: 32px; padding: 0 14px; border-radius: 7px; font-size: 12.5px; font-weight: 600;
+      border: none; background: var(--primary); color: #fff; cursor: pointer; flex-shrink: 0;
+    }
+    .btn-copy:hover { background: var(--primary-hover); }
+
+    footer {
+      margin-top: 28px; padding: 28px 24px 44px; text-align: center;
+      font-size: 13px; color: var(--text-muted); border-top: 1px solid var(--border);
+    }
+    footer p { margin-bottom: 6px; }
+
+    @media (max-width: 820px) {
+      .grid-3, .grid-2, .mock-split, .mock-cols { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+      .hero { padding: 48px 0 30px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="navbar">
+    <div class="nav-inner">
+      <a class="brand" href="#">
+        <span class="brand-mark">史</span>
+        <span class="brand-text">
+          <span class="brand-name">DocuLab · 史师傅厨房</span>
+          <span class="brand-sub">AI 史料研读工作台</span>
+        </span>
+      </a>
+      <nav class="nav-links">
+        <a href="#preview">界面预览</a>
+        <a href="#architecture">三层架构</a>
+        <a href="#quickstart">快速上手</a>
+        <a href="#open-source">开源与引用</a>
+      </nav>
+      <div class="theme-pills" role="group" aria-label="切换护眼主题">
+        <button class="theme-pill active" data-theme="blue"><span class="dot dot-blue"></span>蓝</button>
+        <button class="theme-pill" data-theme="sage"><span class="dot dot-sage"></span>绿</button>
+        <button class="theme-pill" data-theme="warm"><span class="dot dot-warm"></span>杏</button>
+        <button class="theme-pill" data-theme="dark"><span class="dot dot-dark"></span>墨</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-badge">Version 3.5.3 · GNU AGPL-3.0 开源 · macOS &amp; Windows</div>
+      <h1>把古籍、档案与 AI 精读<br />收进一个本地便携文件夹</h1>
+      <p class="hero-lead">
+        DocuLab（史师傅厨房）是面向历史学与人文社科研究者的本地优先 AI 文献研读工作台。
+        无需配置复杂环境，打通「原件对照精读 → 课题术语记忆 → Obsidian 知识同步」完整学术动线。
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" id="btnDownloadRelease" href="#" target="_blank" rel="noopener">下载便携版 v3.5.3</a>
+        <a class="btn btn-soft" id="btnReadManual" href="./DocuLab_史师傅厨房_安装与使用说明书_v3.5.2.pdf" target="_blank" rel="noopener">阅读新手图文说明书 (PDF)</a>
+        <a class="btn btn-ghost" id="btnViewRepo" href="#" target="_blank" rel="noopener">GitHub 源码 ↗</a>
+      </div>
+      <div class="hero-facts">
+        <span><i></i>零第三方依赖 · 仅需 Python 3.8+</span>
+        <span><i></i>数据 100% 留在本地 SQLite</span>
+        <span><i></i>自由接入主流大模型、MinerU 与 Ollama</span>
+      </div>
+    </section>
+
+    <!-- Interface Preview -->
+    <section class="section" id="preview">
+      <div class="showcase-card">
+        <div class="showcase-tabs" id="showcaseTabs">
+          <button class="sc-tab active" data-tab="workbench">01 文献研读层</button>
+          <button class="sc-tab" data-tab="projects">02 项目记忆层</button>
+          <button class="sc-tab" data-tab="obsidian">03 知识同步层</button>
+        </div>
+        <div class="showcase-frame" id="showcaseFrame"></div>
+        <div class="mock-caption" id="showcaseCaption"></div>
+      </div>
+    </section>
+
+    <!-- Three-Layer Scholarly Architecture -->
+    <section class="section" id="architecture">
+      <div class="section-head">
+        <div class="section-eyebrow">Scholarly Workflow</div>
+        <h2 class="section-title">按史学研究习惯设计的三层闭环</h2>
+        <p class="section-sub">不做泛泛的对话套壳，每一项功能都围绕真实文献考证与笔记沉淀展开。</p>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <span class="card-num">01 文献研读层</span>
+          <h3>原件与双语对照精读</h3>
+          <p>兼顾手写档案、多语种旧刊与数百页扫描专著，让校勘与阅读保持专注清爽。</p>
+          <ul>
+            <li>统一全能页码胶囊：输页码直达 + 下拉查看全书/全文件夹识别与笔记状态</li>
+            <li>支持左右对照 / 仅原文 / 仅译文、A-/A+ 字号、Cambria 西文字体栈与专注模式</li>
+            <li>支持框选局部高清重识、文内检索、划词生成《历史研究》/ Chicago 17th 规范脚注</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="card-num">02 项目记忆层</span>
+          <h3>跨文献课题记忆与术语</h3>
+          <p>按研究课题独立沉淀背景指令与专名译法，确保整套档案译名始终一致。</p>
+          <ul>
+            <li>新建项目自动预填校勘译风模板，支持用自然语言自由定制课题要求</li>
+            <li>专属术语表（Glossary）支持划词存入与 AI 自动扫描提取候选术语</li>
+            <li>跨文献历史实体索引、项目个人笔记总览与本地 SQLite 全文秒搜</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="card-num">03 知识同步层</span>
+          <h3>Obsidian 增量双向联动</h3>
+          <p>将精读成果无缝沉淀到个人知识库，大书全文常驻本地数据库不拖慢 Vault。</p>
+          <ul>
+            <li>一键增量写入 Markdown，自动保护个人研究笔记绝不误覆盖</li>
+            <li>支持「仅同步含个人笔记页面」与自动维护《项目名》_研究总览 MOC</li>
+            <li>内置与护眼主题统一的阅读预览，支持一键导出 BibTeX / RIS 标准书目</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- Quick Start -->
+    <section class="section" id="quickstart">
+      <div class="section-head">
+        <div class="section-eyebrow">Quick Start</div>
+        <h2 class="section-title">三步开始使用，无需敲命令</h2>
+        <p class="section-sub">整个文件夹就是完整软件，拷贝到 U 盘即可在 Mac 与 Windows 间自由迁移。</p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3>macOS 启动步骤</h3>
+          <ol class="step-list">
+            <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载并解压 <code>DocuLab-v3.5.3-完整便携版-Mac-Win.zip</code>。</span></li>
+            <li><span class="step-idx">2</span><span>双击文件夹内的 <code>启动_macOS.command</code>（首次提示安全限制时右键选「打开」）。</span></li>
+            <li><span class="step-idx">3</span><span>浏览器自动打开工作台，在左侧「模型设置」填入任意 API Key 测试通过即可开始。</span></li>
+          </ol>
+        </div>
+        <div class="card">
+          <h3>Windows 启动步骤</h3>
+          <ol class="step-list">
+            <li><span class="step-idx">1</span><span>确认电脑已安装 Python 3.8+（安装时勾选 Add Python to PATH），解压便携包。</span></li>
+            <li><span class="step-idx">2</span><span>双击 <code>启动_Windows.bat</code>（或双击 <code>静默启动_Windows.vbs</code> 无黑框启动）。</span></li>
+            <li><span class="step-idx">3</span><span>如局域网部署了 MinerU 或本机运行 Ollama，系统会自动强制绕过代理直连，无需额外配置。</span></li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- Open Source, Maintenance & Citation -->
+    <section class="section" id="open-source">
+      <div class="notice-box">
+        <div>
+          <h3 style="font-family:var(--serif);font-size:19px;margin-bottom:6px;">维护说明与 GNU AGPL-3.0 开源协议</h3>
+          <p style="font-size:14px;color:var(--text-sub);">
+            本项目最初为作者个人学术研究自用而作，采用<strong>「自用驱动、按需更新」</strong>的轻量维护模式，不承诺定期迭代或一对一技术支持。
+            代码遵循 <strong>GNU AGPL-3.0</strong> 协议开源：欢迎学术界同行自由使用、Fork 与二次修改；如果你改进了功能并对外分享或部署服务，请以相同协议开源共享修改后的源码，惠及更多研究与教学同行。
+          </p>
+        </div>
+        <div>
+          <h4 style="font-size:13.5px;color:var(--text-main);margin-bottom:6px;">如何致谢 / 引用本工具</h4>
+          <div class="cite-box">
+            <span id="citationText">Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.5.3, 2026.</span>
+            <button type="button" class="btn-copy" id="btnCopyCite">复制引用</button>
+          </div>
+        </div>
+        <p style="font-size:12.5px;color:var(--text-muted);line-height:1.65;">
+          <strong>学术免责声明：</strong>本平台是供学者、学生进行学术研究的辅助平台，仅可在不以营利为目的学术研究和教学中提供有限参考。对于平台处理文档内容的结果，使用者须自行甄别可能存在的错漏、误读或其他与原始文件内容不符之处。
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p><strong>DocuLab · 史师傅厨房</strong> — Developed by Devin Shi, with assistance of AI</p>
+    <p>Released under GNU AGPL-3.0 · 100% Local-First Academic Research Workbench</p>
+  </footer>
+
+  <script>
+    // Optional manual override if hosting on a custom domain (leave empty for automatic GitHub Pages detection)
+    const MANUAL_REPO_URL = "";
+
+    (function initLinks() {
+      let repoUrl = MANUAL_REPO_URL.replace(/\/+$/, "");
+      if (!repoUrl && location.hostname.endsWith(".github.io")) {
+        const user = location.hostname.replace(/\.github\.io$/, "");
+        const segs = location.pathname.split("/").filter(Boolean);
+        const repo = segs[0] || "DocuLab";
+        repoUrl = `https://github.com/${user}/${repo}`;
+      }
+      const dlBtn = document.getElementById("btnDownloadRelease");
+      const repoBtn = document.getElementById("btnViewRepo");
+      const citeEl = document.getElementById("citationText");
+      if (repoUrl) {
+        dlBtn.href = `${repoUrl}/releases/latest`;
+        repoBtn.href = repoUrl;
+        citeEl.textContent = `Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.5.3, 2026. Available at: ${repoUrl}`;
+      } else {
+        dlBtn.href = "#quickstart";
+        dlBtn.removeAttribute("target");
+        repoBtn.href = "#open-source";
+        repoBtn.removeAttribute("target");
+      }
+    })();
+
+    // Theme switcher
+    document.querySelectorAll(".theme-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = btn.dataset.theme;
+        if (t === "blue") delete document.body.dataset.theme;
+        else document.body.dataset.theme = t;
+        document.querySelectorAll(".theme-pill").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    // Copy citation
+    document.getElementById("btnCopyCite").addEventListener("click", async () => {
+      const text = document.getElementById("citationText").textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        const b = document.getElementById("btnCopyCite");
+        b.textContent = "已复制 ✓";
+        setTimeout(() => (b.textContent = "复制引用"), 1800);
+      } catch (_) {}
+    });
+
+    // Showcase tabs (auto-loads ./screenshots/*.png if present; falls back cleanly to built-in UI preview)
+    const tabs = {
+      workbench: {
+        img: "./screenshots/1-workbench.png",
+        caption: "文献研读层：左侧原件高清预览，右侧左右双语对照、统一全能页码胶囊与底部联动校注/笔记（可替换为你自己的实机截图 docs/screenshots/1-workbench.png）。",
+        mock: `
+          <div class="mock-ui">
+            <div class="mock-topbar">
+              <div class="mock-pills">
+                <span class="mock-pill">‹ 9 / 1288 ▾ ›</span>
+                <span class="mock-pill primary">左右对照</span>
+                <span class="mock-pill">仅原文</span>
+                <span class="mock-pill">仅译文</span>
+              </div>
+              <div class="mock-pills">
+                <span class="mock-pill">A- 15 A+</span>
+                <span class="mock-pill primary">一键识别并对照翻译</span>
+              </div>
+            </div>
+            <div class="mock-split">
+              <div class="mock-pane scan">
+                <div class="mock-label">原件扫描预览 · PDF 第 9 页</div>
+                <div class="mock-prose" style="opacity:.72;margin-top:8px;">
+                  <em>Frankfurt am Mayn, den 14. März 1812.</em><br/><br/>
+                  Verzeichniß der hiesigen Handelsleute und deren Waarenlager…<br/><br/>
+                  [支持连续滚动 · 放大旋转 · 高对比度 · 框选局部高清重识]
+                </div>
+              </div>
+              <div class="mock-pane">
+                <div class="mock-cols">
+                  <div>
+                    <div class="mock-label" style="margin-bottom:6px;">原文 (Original · Cambria)</div>
+                    <div class="mock-prose">Frankfurt am Mayn, den 14. März 1812.<br/>Verzeichniß der hiesigen Handelsleute und deren Waarenlager.</div>
+                  </div>
+                  <div>
+                    <div class="mock-label" style="margin-bottom:6px;">译文 (Translation · 学术信达)</div>
+                    <div class="mock-prose">1812年3月14日，美因河畔法兰克福。<br/>本市各家商号及其货栈名录。</div>
+                  </div>
+                </div>
+                <div class="mock-note"><strong>本页校注与个人笔记：</strong>Mayn 为 19 世纪旧拼法（今 Main）；划词即可生成《历史研究》或 Chicago 17th 规范脚注。</div>
+              </div>
+            </div>
+          </div>`
+      },
+      projects: {
+        img: "./screenshots/2-projects.png",
+        caption: "项目记忆层：按研究课题管理领域指令、专属术语表、跨文献实体索引与个人笔记总览（可放实机截图至 docs/screenshots/2-projects.png）。",
+        mock: `
+          <div class="mock-ui">
+            <div class="mock-topbar">
+              <div class="mock-pills">
+                <span class="mock-pill primary">文献书目</span>
+                <span class="mock-pill">实体索引 (128)</span>
+                <span class="mock-pill">笔记总览 (34)</span>
+              </div>
+              <span class="mock-pill">AI 提取候选术语</span>
+            </div>
+            <div class="mock-pane" style="min-height:220px;">
+              <div class="mock-label">专属术语对照表（Glossary · 每次识别与翻译自动注入）</div>
+              <div class="mock-note"><strong>Reichsstadt</strong> → 帝国自由市（神圣罗马帝国直属自由城市）</div>
+              <div class="mock-note"><strong>Handelsmann</strong> → 商号 / 商人（18–19 世纪德语商贸史料常见称谓）</div>
+              <div class="mock-note"><strong>ЦК КПСС</strong> → 苏共中央（冷战时期苏联档案标准译名）</div>
+            </div>
+          </div>`
+      },
+      obsidian: {
+        img: "./screenshots/3-obsidian.png",
+        caption: "知识同步层：主题统一的 Obsidian 阅读预览、按笔记增量同步、项目总览 MOC 与 BibTeX / RIS 导出（可放实机截图至 docs/screenshots/3-obsidian.png）。",
+        mock: `
+          <div class="mock-ui">
+            <div class="mock-topbar">
+              <div class="mock-pills">
+                <span class="mock-pill primary">当前文献</span>
+                <span class="mock-pill">项目总览 MOC</span>
+              </div>
+              <div class="mock-pills">
+                <span class="mock-pill primary">阅读预览</span>
+                <span class="mock-pill">Markdown 源码</span>
+              </div>
+            </div>
+            <div class="mock-pane" style="min-height:220px;">
+              <div class="mock-pills" style="margin-bottom:6px;">
+                <span class="mock-pill">#DocuLab/原始档案</span>
+                <span class="mock-pill">#课题/近代史料研究</span>
+              </div>
+              <div class="mock-prose">自动生成带 YAML 属性、历史实体双向链接（如 <code>[[Johann Friedrich Bethmann]]</code>）与原件插图的标准 Obsidian 笔记，累加同步绝不覆盖你在 Obsidian 里写下的研究批注。</div>
+            </div>
+          </div>`
+      }
+    };
+
+    function renderShowcase(key) {
+      const cfg = tabs[key] || tabs.workbench;
+      const frame = document.getElementById("showcaseFrame");
+      const cap = document.getElementById("showcaseCaption");
+      cap.textContent = cfg.caption;
+      const img = new Image();
+      img.alt = key;
+      img.onload = () => {
+        frame.innerHTML = "";
+        frame.appendChild(img);
+      };
+      img.onerror = () => {
+        frame.innerHTML = cfg.mock;
+      };
+      img.src = cfg.img;
+    }
+
+    document.getElementById("showcaseTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".sc-tab");
+      if (!btn) return;
+      document.querySelectorAll(".sc-tab").forEach((b) => b.classList.toggle("active", b === btn));
+      renderShowcase(btn.dataset.tab);
+    });
+    renderShowcase("workbench");
+  </script>
+</body>
+</html>
