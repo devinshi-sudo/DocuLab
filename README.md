@@ -1,6 +1,6 @@
 # DocuLab · 史师傅厨房（AI 史料研读工作台）
 
-> **Version 3.5.3** ｜ Release Date: 2026-12-03 ｜ License: **GNU AGPL-3.0**  
+> **Version 3.6.0** ｜ Release Date: 2026-12-07 ｜ License: **GNU AGPL-3.0**  
 > Developed by **Devin Shi**, with assistance of AI
 
 一个面向历史学与人文社科研究者的**零依赖、跨平台（macOS & Windows）、本地优先** AI 文献与史料研读工作台。将古籍/档案扫描件识别（OCR/HTR）、学术双语精读对照、课题术语记忆与 Obsidian 知识库双向链接整合在一个轻巧的本地便携文件夹中。
@@ -9,13 +9,9 @@
 
 ### 维护状态说明（Maintenance Status）
 
-- 本项目最初为作者自用开发的个人学术辅助工具，当前版本（v3.5.3）已基本满足日常文献与史料研读需求。
+- 本项目最初为作者自用开发的个人学术辅助工具，当前版本（v3.6.0）已基本满足日常文献与史料研读需求。
 - 由于作者精力有限，**本项目采用“自用驱动、按需更新”的佛系维护模式，不承诺定期迭代，也不提供一对一技术支持**。
 - 非常欢迎学术界同行按自己的研读习惯 **Fork 仓库并自由修改、增删功能**；本项目采用 **GNU AGPL-3.0** 协议，如果你对平台做了实用改进并对外分享或部署，请将修改后的源码以相同协议开源共享，供更多同行在研究与教学中使用。
-
-<img width="2513" height="1275" alt="6bbd5400-8e9e-4c2b-85cf-97980d9c0461" src="https://github.com/user-attachments/assets/dd33fa68-702e-472f-a0d1-77f89a03a907" />
-<img width="2501" height="1279" alt="d8417b07-be4b-47ba-9a30-34f9198ab684" src="https://github.com/user-attachments/assets/e4f7cd7e-2ba2-493c-b42c-545ad4de298e" />
-<img width="2512" height="1275" alt="6607c4d3-692d-4f6b-8428-657298441bf6" src="https://github.com/user-attachments/assets/bb68ebe3-f8da-418d-a565-1340dbcb9fd2" />
 
 ---
 
@@ -35,19 +31,19 @@
 ### 快速开始
 
 #### 方式一：直接下载便携包（推荐人文社科同行）
-前往本仓库右侧 **Releases** 页面下载 `DocuLab-v3.5.3-完整便携版-Mac-Win.zip`，解压后双击对应启动脚本即可在浏览器打开使用：
+前往本仓库右侧 **Releases** 页面下载 `DocuLab-v3.6.0-完整便携版-Mac-Win.zip`，解压后双击对应启动脚本即可在浏览器打开使用：
 - **macOS**：双击 `启动_macOS.command`（首次运行若提示安全限制，右键选择「打开」即可）
 - **Windows**：双击 `启动_Windows.bat`（或双击 `静默启动_Windows.vbs` 无黑框启动）
 
 #### 方式二：克隆源码运行
 ```bash
-git clone <https://github.com/devinshi-sudo/DocuLab>
+git clone <你的 GitHub 仓库地址>
 cd DocuLab
 python3 DocuLab.py
 ```
 
 - **环境要求**：Python 3.8 或更高版本（无需 `pip install` 任何第三方依赖）。
-- **新手图文说明书**：详见仓库内 [`docs/DocuLab_史师傅厨房_安装与使用说明书_v3.5.2.pdf`](docs/DocuLab_史师傅厨房_安装与使用说明书_v3.5.2.pdf)，涵盖安装、模型配置、大书清洗、引文脚注与 Obsidian 联动全流程。
+- **新手图文说明书**：详见仓库内 [`docs/DocuLab_史师傅厨房_安装与使用说明书_v3.6.0.pdf`](docs/DocuLab_史师傅厨房_安装与使用说明书_v3.6.0.pdf)，涵盖安装、模型配置、大书清洗、引文脚注与 Obsidian 联动全流程。
 
 ---
 
@@ -60,6 +56,14 @@ python3 DocuLab.py
 ---
 
 ### 更新日志（Changelog）
+
+#### v3.6.0（2026-12-07）
+- **跨页语境衔接与单文献专属提示**：支持文件夹多页档案图片（书信、文稿、报告、会议纪要）与 PDF 跨页自动承接上页语境（智能判断续页或新文件开头）；新增「本文献专属识别提示」与一键「＋ 薄纸防透字」快捷填入，不污染全项目记忆。
+- **飞桨 PaddleOCR 云端 / 本地局域网双渠道与批处理增强**：新增 `飞桨 PaddleOCR 本地 / 局域网` 预设（默认未启用，配置并测通后生效；`/layout-parsing` 本地免密钥自动 10 页安全分批，复用局域网强制直连）；批量弹窗新增「先测试前 10 页」、中断恢复与重试入口。
+- **深度精读体验升级**：停止输入 2 秒自动静默保存、左右对照按比例温和同步滚动、精译/润色一键「↩ 撤回译文」、快捷键补全（`Cmd/Ctrl+S`、`Cmd/Ctrl+Shift+F`、`Esc`）。
+- **进阶「去线化」极简美学（蓝/绿/杏/墨四主题统一）**：提要单行可展开、正文书眉降噪、低频图标无框悬停显底、底部「个人笔记 / 本页校注」合并为无边框双标签可折叠底座、全平台四视图三阶色阶分层。
+- **模型预设扩充**：百炼补入 `qwen3.5-ocr` / `qwen-vl-ocr` / `qwen3-vl-flash`，智谱补入 `glm-4.6v` / `glm-4.6v-flash`，硅基流动/豆包/OpenRouter 更新视觉模型，新增**阶跃星辰（StepFun）**预设。
+- **项目记忆与知识同步增强**：项目书库新增按「年代与月份」编年排序视图、纯标准库「一键安全备份本地数据（.zip）」与「课题记忆包（JSON）」导入/导出；知识同步新增「复制 Word 友好富文本」与整项目同步前变动预览确认。
 
 #### v3.5.3（2026-12-03）
 - **统一全能页码胶囊**：合并原件预览与对照区两处重复页码条至中轴交界处，支持输页码直达与下拉网格查看全书 / 全文件夹各页的识别、翻译与笔记状态。
@@ -98,4 +102,4 @@ python3 DocuLab.py
 
 如果你的学术研究、论文写作或课程教学中使用了本工具，欢迎在致谢或工具说明中参考如下格式标注：
 
-> Devin Shi. *DocuLab (史师傅厨房 · AI 史料研读工作台)*, Version 3.5.3, 2026. Available at: `<https://github.com/devinshi-sudo/DocuLab>`
+> Devin Shi. *DocuLab (史师傅厨房 · AI 史料研读工作台)*, Version 3.6.0, 2026. Available at: `<GitHub 仓库链接>`
