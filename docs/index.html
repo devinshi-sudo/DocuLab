@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20200%20200%22%20width%3D%22200%22%20height%3D%22200%22%3E%0A%20%20%3C%21--%20Plump%20solid%20cinnabar-red%20round%20seal%20stamp%20%28%E6%96%B9%E6%A1%88%E4%B8%89%EF%BC%9A%E6%9C%B1%E7%BA%A2%E5%AE%9E%E5%BF%83%E5%9C%86%E5%8D%B0%C2%B7%E6%9A%96%E7%99%BD%E7%BA%B9%E5%8F%8D%E8%89%B2%E7%89%88%29%20--%3E%0A%20%20%3Ccircle%20cx%3D%22100%22%20cy%3D%22100%22%20r%3D%2296%22%20fill%3D%22%23E43326%22%20/%3E%0A%20%20%3Cg%20transform%3D%22translate%28100%20100%29%20scale%280.80%29%20translate%28-100%20-100%29%22%20fill%3D%22none%22%20stroke%3D%22%23FFFDF7%22%20stroke-width%3D%2218.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%20%20%20%20%3C%21--%20Top%20round%20cap%20arc%20%26%20cute%20short%20vertical%20stem%20--%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%2055%2041%20Q%20100%2016%20145%2041%22%20/%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%20100%2026%20L%20100%2050%22%20/%3E%0A%20%20%20%20%3C%21--%20Plump%20horizontal%20oval%20eye%20--%3E%0A%20%20%20%20%3Cellipse%20cx%3D%22100%22%20cy%3D%2268%22%20rx%3D%2228%22%20ry%3D%2214%22%20/%3E%0A%20%20%20%20%3C%21--%20Wide%20round%20left%20%26%20right%20outer%20arms%20hugging%20a%20full%20circular%20silhouette%20--%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%2051%2074%20Q%2036%2055%2025%2080%20Q%2015%20110%2031%20140%22%20/%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%20149%2074%20Q%20164%2055%20175%2080%20Q%20185%20110%20169%20140%22%20/%3E%0A%20%20%20%20%3C%21--%20Central%20spine%20--%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%20100%2082%20L%20100%20144%22%20/%3E%0A%20%20%20%20%3C%21--%20Upper%20middle%20twin%20detached%20chubby%20horizontal%20bars%20--%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%2058%20104%20L%2076%20104%22%20/%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%20124%20104%20L%20142%20104%22%20/%3E%0A%20%20%20%20%3C%21--%20Lower%20middle%20full%20horizontal%20bar%20--%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%2049%20125%20L%20151%20125%22%20/%3E%0A%20%20%20%20%3C%21--%20Lower%20round%20U-arc%20completing%20the%20plump%20circle%20--%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%2046%20158%20Q%20100%20198%20154%20158%22%20/%3E%0A%20%20%20%20%3C%21--%20Bottom%20inverted-V%20legs%20--%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%20100%20141%20Q%2090%20154%2079%20161%22%20/%3E%0A%20%20%20%20%3Cpath%20d%3D%22M%20100%20141%20Q%20110%20154%20121%20161%22%20/%3E%0A%20%20%3C/g%3E%0A%3C/svg%3E" />
   <title>DocuLab · 史师傅厨房 — AI 史料研读工作台</title>
   <meta name="description" content="面向历史学与人文社科研究者的零依赖、跨平台（macOS & Windows）、本地优先 AI 文献与史料研读工作台。" />
   <style>
@@ -106,12 +107,12 @@
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text-main); text-decoration: none; }
     .brand:hover { text-decoration: none; }
     .brand-mark {
-      width: 32px; height: 32px; border-radius: 9px;
-      background: var(--primary); color: #fff;
+      width: 36px; height: 36px; border-radius: 50%;
+      background: transparent;
       display: inline-flex; align-items: center; justify-content: center;
-      font-family: var(--serif); font-size: 17px; font-weight: 700;
-      box-shadow: var(--shadow-sm);
+      flex-shrink: 0;
     }
+    .brand-mark svg { width: 100%; height: 100%; display: block; }
     .brand-text { display: flex; flex-direction: column; line-height: 1.2; }
     .brand-name { font-size: 15px; letter-spacing: -0.01em; }
     .brand-sub { font-size: 11px; color: var(--text-muted); font-weight: 500; }
@@ -311,7 +312,32 @@
   <header class="navbar">
     <div class="nav-inner">
       <a class="brand" href="#">
-        <span class="brand-mark">史</span>
+        <span class="brand-mark" aria-label="DocuLab 朱红印章徽标"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <!-- Plump solid cinnabar-red round seal stamp (方案三：朱红实心圆印·暖白纹反色版) -->
+  <circle cx="100" cy="100" r="96" fill="#E43326" />
+  <g transform="translate(100 100) scale(0.80) translate(-100 -100)" fill="none" stroke="#FFFDF7" stroke-width="18.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Top round cap arc & cute short vertical stem -->
+    <path d="M 55 41 Q 100 16 145 41" />
+    <path d="M 100 26 L 100 50" />
+    <!-- Plump horizontal oval eye -->
+    <ellipse cx="100" cy="68" rx="28" ry="14" />
+    <!-- Wide round left & right outer arms hugging a full circular silhouette -->
+    <path d="M 51 74 Q 36 55 25 80 Q 15 110 31 140" />
+    <path d="M 149 74 Q 164 55 175 80 Q 185 110 169 140" />
+    <!-- Central spine -->
+    <path d="M 100 82 L 100 144" />
+    <!-- Upper middle twin detached chubby horizontal bars -->
+    <path d="M 58 104 L 76 104" />
+    <path d="M 124 104 L 142 104" />
+    <!-- Lower middle full horizontal bar -->
+    <path d="M 49 125 L 151 125" />
+    <!-- Lower round U-arc completing the plump circle -->
+    <path d="M 46 158 Q 100 198 154 158" />
+    <!-- Bottom inverted-V legs -->
+    <path d="M 100 141 Q 90 154 79 161" />
+    <path d="M 100 141 Q 110 154 121 161" />
+  </g>
+</svg></span>
         <span class="brand-text">
           <span class="brand-name">DocuLab · 史师傅厨房</span>
           <span class="brand-sub">AI 史料研读工作台</span>
