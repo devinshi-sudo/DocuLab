@@ -19,8 +19,8 @@ from typing import Any, Dict, Optional, Tuple
 from core import citation_formatter, llm_client, obsidian_exporter, storage
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "web"
-APP_VERSION = "3.5.3"
-RELEASE_DATE = "2026-12-03"
+APP_VERSION = "3.6.0"
+RELEASE_DATE = "2026-12-07"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}
 _SERVICE_ACTIVE = True
@@ -82,6 +82,8 @@ def _resolve_provider_model(task_kind: str, body: Dict[str, Any]) -> Tuple[Optio
         if p_obj.get("id") == "ollama":
             return bool(p_obj.get("enabled"))
         if p_obj.get("api_type") == "mineru" and "mineru.net" not in (p_obj.get("base_url") or "").lower():
+            return bool(p_obj.get("enabled") and (p_obj.get("base_url") or "").strip())
+        if p_obj.get("api_type") == "paddleocr" and "aistudio-app.com" not in (p_obj.get("base_url") or "").lower() and "/ocr/jobs" not in (p_obj.get("base_url") or "").lower():
             return bool(p_obj.get("enabled") and (p_obj.get("base_url") or "").strip())
         return bool((p_obj.get("api_key") or "").strip())
 
@@ -190,6 +192,25 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         try:
+            if path == "/api/backup/download":
+                include_up = qs.get("include_uploads", ["0"])[0] in ("1", "true", "yes")
+                zbytes = storage.create_backup_zip_bytes(include_uploads=include_up)
+                fname = f"DocuLab_backup_{time.strftime('%Y%m%d_%H%M')}.zip"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Content-Length", str(len(zbytes)))
+                self.end_headers()
+                self.wfile.write(zbytes)
+                return
+
+            if path.startswith("/api/projects/") and path.endswith("/memory-pack"):
+                pid = path.split("/")[3]
+                pack = storage.export_project_memory_pack(pid)
+                if not pack:
+                    return self._send_json({"error": "项目不存在"}, 404)
+                return self._send_json(pack)
+
             if path == "/api/health":
                 return self._send_json({
                     "ok": True,
@@ -519,6 +540,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                         style=body.get("style", "academic"),
                         project=proj,
                         custom_instruction=body.get("custom_instruction", ""),
+                        prev_context=body.get("prev_context", ""),
+                        source_prompt=body.get("source_prompt", doc.get("source_prompt", "")),
                         net_opts=_get_net_opts(provider=prov),
                     )
                 src_ref = (body.get("source_ref") or doc.get("filename") or doc.get("title") or "").strip()
@@ -991,6 +1014,54 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 storage.mark_document_synced(doc["id"])
                 res["last_synced_at"] = time.time()
                 return self._send_json(res)
+
+            if path.startswith("/api/projects/") and path.endswith("/memory-pack"):
+                pid = path.split("/")[3]
+                res = storage.import_project_memory_pack(pid, body, merge_glossary=bool(body.get("merge_glossary", True)))
+                if not res:
+                    return self._send_json({"error": "项目不存在"}, 404)
+                return self._send_json(res)
+
+            if path == "/api/obsidian/preview-sync-diff":
+                proj = storage.get_project(body.get("project_id", ""))
+                if not proj:
+                    return self._send_json({"error": "项目不存在"}, 404)
+                settings = storage.get_settings()
+                vault_path = (body.get("vault_path") or settings.get("obsidian_vault_path") or "").strip()
+                if not vault_path:
+                    return self._send_json({"error": "请先填写 Obsidian Vault 路径"}, 400)
+                subfolder = body.get("subfolder", settings.get("obsidian_subfolder", "DocuLabSources"))
+                notes_only = bool(body.get("notes_only", str(settings.get("obsidian_notes_only", "false")).lower() == "true"))
+                docs = storage.list_documents(proj["id"])
+                target_dir = Path(vault_path).expanduser() / (subfolder or "DocuLabSources")
+                create_cnt, update_cnt, skip_cnt = 0, 0, 0
+                seen_names = set()
+                for d in docs:
+                    segs = d.get("segments") or []
+                    if not segs and not (d.get("notes") or "").strip():
+                        skip_cnt += 1
+                        continue
+                    if notes_only:
+                        has_any_note = bool((d.get("notes") or "").strip()) or any(bool((s.get("user_note") or "").strip()) for s in segs if isinstance(s, dict))
+                        if not has_any_note:
+                            skip_cnt += 1
+                            continue
+                    fname = obsidian_exporter._safe_filename(d.get("title") or "未命名文献") + ".md"
+                    if fname in seen_names:
+                        continue
+                    seen_names.add(fname)
+                    if (target_dir / fname).exists():
+                        update_cnt += 1
+                    else:
+                        create_cnt += 1
+                moc_name = obsidian_exporter._safe_filename(f"《{proj.get('name', '研究项目')}》_研究总览") + ".md"
+                return self._send_json({
+                    "create_count": create_cnt,
+                    "update_count": update_cnt,
+                    "skip_count": skip_cnt,
+                    "moc_name": moc_name,
+                    "moc_exists": (target_dir / moc_name).exists(),
+                })
 
             if path == "/api/obsidian/sync-project":
                 pid = body.get("project_id")

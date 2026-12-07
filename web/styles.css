@@ -2334,3 +2334,260 @@ body[data-theme="dark"] *:hover::-webkit-scrollbar-thumb {
 body[data-theme="dark"] *:hover::-webkit-scrollbar-thumb:hover {
   background: rgba(180, 200, 225, 0.42);
 }
+
+
+/* ==================== v3.6.0 Ultra-Clean De-Lining & Tonal Polish (All 4 Themes) ==================== */
+
+/* Item 7: Compress header layers above reading text */
+.summary-strip {
+  padding: 5px 16px !important;
+  background: transparent !important;
+  border-bottom: none !important;
+}
+.summary-text {
+  font-size: 12px !important;
+  color: var(--text-muted) !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.summary-text.expanded {
+  white-space: normal;
+  overflow: visible;
+  color: var(--text-sub) !important;
+}
+.segment-card .seg-header {
+  padding: 6px 18px 2px !important;
+  background: transparent !important;
+  border-bottom: none !important;
+}
+.segment-card .seg-source-tag,
+.segment-card .seg-conf-badge {
+  background: transparent !important;
+  border: none !important;
+  color: var(--text-muted) !important;
+  font-weight: 500 !important;
+  padding: 0 4px !important;
+  font-size: 11.5px !important;
+}
+.segment-card .seg-index {
+  font-size: 12px !important;
+  color: var(--text-muted) !important;
+  font-weight: 600 !important;
+}
+
+/* Item 8: Ghost-until-Hover for secondary icon buttons */
+.pane-viewer .viewer-controls .icon-btn,
+.pane-parallel .pane-actions .icon-btn,
+.pane-parallel .pane-actions .btn-ghost,
+.segment-card .seg-header .btn {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  color: var(--text-sub);
+}
+.pane-viewer .viewer-controls .icon-btn:hover,
+.pane-parallel .pane-actions .icon-btn:hover,
+.pane-parallel .pane-actions .btn-ghost:hover,
+.segment-card .seg-header .btn:hover {
+  background: var(--bg-soft) !important;
+  color: var(--primary) !important;
+}
+.pane-viewer .viewer-controls .icon-btn.active {
+  background: var(--primary-soft) !important;
+  color: var(--primary) !important;
+}
+
+/* Item 9: Unified borderless dual-tab collapsible bottom dock */
+.dock-unified {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-tint);
+  border-top: none !important;
+  padding: 6px 16px 10px;
+  min-height: 92px;
+  max-height: 46%;
+  flex-shrink: 0;
+  transition: min-height 0.16s ease, padding 0.16s ease;
+}
+.dock-unified.collapsed {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 4px 16px !important;
+}
+.dock-unified.collapsed .dock-unified-body {
+  display: none !important;
+}
+.dock-unified.collapsed .dock-collapse-btn svg {
+  transform: rotate(180deg);
+}
+.dock-unified-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.dock-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+.dock-tab {
+  border: none;
+  background: transparent;
+  padding: 2px 2px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dock-tab.active {
+  color: var(--primary);
+}
+.dock-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+.dock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  display: inline-block;
+}
+.dock-unified-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dock-unified-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.dock-unified-body textarea {
+  width: 100%;
+  flex: 1;
+  min-height: 52px;
+  resize: none;
+  border: none !important;
+  background: transparent !important;
+  padding: 4px 12px 4px 0 !important;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-main);
+  box-shadow: none !important;
+}
+.dock-unified-body #pageNoteDock {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+/* Item 10: De-lining Project Memory, Knowledge Sync & Settings to 3-tier tonal depth */
+#view-projects .card,
+#view-obsidian .card,
+#view-settings .card {
+  border: none !important;
+  box-shadow: 0 2px 12px rgba(15, 35, 60, 0.05) !important;
+}
+.data-table th,
+.data-table td {
+  border-left: none !important;
+  border-right: none !important;
+  border-color: color-mix(in srgb, var(--border) 55%, transparent) !important;
+}
+.provider-card {
+  border: none !important;
+  background: var(--bg-surface) !important;
+  box-shadow: 0 1px 6px rgba(15, 35, 60, 0.05);
+}
+.provider-card.active {
+  background: var(--primary-soft) !important;
+}
+
+/* Param extra controls & micro UI */
+.param-extra-v36 {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.param-source-prompt-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.btn-chip-mini {
+  border: none;
+  background: var(--bg-soft);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.btn-chip-mini:hover {
+  background: var(--bg-soft-hover);
+}
+.batch-resume-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-top: 8px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--text-main);
+  font-size: 12px;
+}
+.chrono-group-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+  padding: 10px 6px 4px;
+  letter-spacing: 0.02em;
+}
+.folder-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  margin: 4px 0 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg-soft) 55%, transparent);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  user-select: none;
+}
+.folder-group-head:hover {
+  background: var(--bg-soft);
+  color: var(--primary);
+}
+.folder-progress-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}

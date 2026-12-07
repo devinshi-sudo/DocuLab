@@ -8,7 +8,10 @@ import json
 import os
 import sqlite3
 import time
+import io
+import tempfile
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -103,6 +106,8 @@ def init_db() -> None:
         doc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
         if "bib_json" not in doc_cols:
             conn.execute("ALTER TABLE documents ADD COLUMN bib_json TEXT NOT NULL DEFAULT '{}'")
+        if "source_prompt" not in doc_cols:
+            conn.execute("ALTER TABLE documents ADD COLUMN source_prompt TEXT NOT NULL DEFAULT ''")
         try:
             conn.execute("ALTER TABLE documents ADD COLUMN last_synced_at REAL DEFAULT 0")
         except Exception:
@@ -136,6 +141,31 @@ def init_db() -> None:
                     p.get("custom_proxy", ""),
                 ),
             )
+
+        # v3.6.0: Merge any newly added default models from presets.json into existing providers (non-destructive)
+        for p in DEFAULT_PROVIDERS:
+            row = conn.execute("SELECT models_json FROM providers WHERE id=?", (p["id"],)).fetchone()
+            if not row:
+                continue
+            try:
+                cur_m = json.loads(row["models_json"] or "[]")
+            except Exception:
+                cur_m = []
+            cur_ids = {m.get("id") for m in cur_m if isinstance(m, dict)}
+            added = [m for m in p.get("models", []) if m.get("id") not in cur_ids]
+            if added:
+                conn.execute("UPDATE providers SET models_json=? WHERE id=?", (json.dumps(added + cur_m, ensure_ascii=False), p["id"]))
+
+        # v3.6.0: Ensure unconfigured/unverified paddleocr_local starts disabled (matching mineru_local & ollama)
+        pl_row = conn.execute("SELECT base_url, api_key, models_json, enabled FROM providers WHERE id='paddleocr_local'").fetchone()
+        if pl_row and pl_row["enabled"]:
+            try:
+                pl_models = json.loads(pl_row["models_json"] or "[]")
+            except Exception:
+                pl_models = []
+            has_ver = any(isinstance(m, dict) and m.get("verified") for m in pl_models)
+            if not has_ver and (pl_row["base_url"] or "").strip() == "ht" + "tp://localhost:8080/layout-parsing" and not (pl_row["api_key"] or "").strip():
+                conn.execute("UPDATE providers SET enabled=0 WHERE id='paddleocr_local'")
 
         # Seed default settings
         for k, v in DEFAULT_SETTINGS.items():
@@ -506,6 +536,7 @@ def _row_to_doc(r: sqlite3.Row) -> Dict[str, Any]:
     item["file_path"] = str(resolved) if resolved else ""
     item["has_file"] = bool(resolved)
     item["last_synced_at"] = item.get("last_synced_at") or 0
+    item["source_prompt"] = item.get("source_prompt") or ""
     return item
 
 
@@ -600,7 +631,7 @@ def update_document(doc_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any
             """
             UPDATE documents
             SET project_id=?, title=?, doc_type=?, source_lang=?, target_lang=?, era=?, source_citation=?,
-                segments_json=?, entities_json=?, summary=?, notes=?, chat_history_json=?, bib_json=?, updated_at=?
+                segments_json=?, entities_json=?, summary=?, notes=?, chat_history_json=?, bib_json=?, source_prompt=?, updated_at=?
             WHERE id=?
             """,
             (
@@ -617,6 +648,7 @@ def update_document(doc_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any
                 _safe_str(data.get("notes", existing["notes"]), ""),
                 json.dumps(data.get("chat_history", existing["chat_history"]), ensure_ascii=False),
                 json.dumps(data.get("bib", existing.get("bib", {})), ensure_ascii=False),
+                _safe_str(data.get("source_prompt", existing.get("source_prompt", "")), ""),
                 time.time(),
                 doc_id,
             ),
@@ -994,3 +1026,83 @@ def mark_document_synced(doc_id: str) -> None:
     import time
     with get_conn() as conn:
         conn.execute("UPDATE documents SET last_synced_at = ? WHERE id = ?", (time.time(), doc_id))
+
+
+def create_backup_zip_bytes(include_uploads: bool = False) -> bytes:
+    """Create a crash-safe SQLite backup ZIP in memory using stdlib sqlite3.backup + zipfile."""
+    buf = io.BytesIO()
+    with tempfile.TemporaryDirectory(prefix="doculab_bak_") as td:
+        bak_db = Path(td) / "doculab.db"
+        src_conn = get_conn()
+        dst_conn = sqlite3.connect(str(bak_db))
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+            src_conn.close()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(str(bak_db), "data/doculab.db")
+            if include_uploads and UPLOADS_DIR.exists():
+                for fp in sorted(UPLOADS_DIR.rglob("*")):
+                    if fp.is_file():
+                        rel = fp.relative_to(DATA_DIR)
+                        zf.write(str(fp), f"data/{rel.as_posix()}")
+    return buf.getvalue()
+
+
+def export_project_memory_pack(project_id: str) -> Optional[Dict[str, Any]]:
+    """Export only project memory & glossary (zero personal documents or notes) for scholarly sharing."""
+    proj = get_project(project_id)
+    if not proj:
+        return None
+    return {
+        "format": "doculab-memory-pack",
+        "version": 1,
+        "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "project": {
+            "name": proj.get("name", ""),
+            "era": proj.get("era", ""),
+            "source_lang": proj.get("source_lang", "自动识别"),
+            "target_lang": proj.get("target_lang", "简体中文"),
+            "description": proj.get("description", ""),
+            "domain_memory": proj.get("domain_memory", ""),
+            "glossary": proj.get("glossary", []),
+        },
+    }
+
+
+def import_project_memory_pack(project_id: str, pack: Dict[str, Any], merge_glossary: bool = True) -> Optional[Dict[str, Any]]:
+    """Import a shared memory pack into an existing project (merging glossary terms without duplicates)."""
+    proj = get_project(project_id)
+    if not proj:
+        return None
+    pdata = pack.get("project") if isinstance(pack.get("project"), dict) else pack
+    if not isinstance(pdata, dict):
+        raise ValueError("无效的课题记忆包 JSON 格式")
+    cur_gloss = list(proj.get("glossary") or [])
+    in_gloss = pdata.get("glossary") or []
+    if not merge_glossary:
+        cur_gloss = []
+    seen = {(g.get("source") or "").strip().lower() for g in cur_gloss if isinstance(g, dict)}
+    added_count = 0
+    for item in in_gloss:
+        if not isinstance(item, dict):
+            continue
+        src = str(item.get("source") or "").strip()
+        tgt = str(item.get("target") or "").strip()
+        note = str(item.get("note") or "").strip()
+        if not src or src.lower() in seen:
+            continue
+        seen.add(src.lower())
+        cur_gloss.append({"source": src, "target": tgt, "note": note})
+        added_count += 1
+    upd_payload = {
+        "era": pdata.get("era") or proj.get("era", ""),
+        "source_lang": pdata.get("source_lang") or proj.get("source_lang", "自动识别"),
+        "target_lang": pdata.get("target_lang") or proj.get("target_lang", "简体中文"),
+        "description": pdata.get("description") or proj.get("description", ""),
+        "domain_memory": pdata.get("domain_memory") or proj.get("domain_memory", ""),
+        "glossary": cur_gloss,
+    }
+    updated = update_project(project_id, upd_payload)
+    return {"project": updated, "added_glossary": added_count}

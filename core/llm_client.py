@@ -908,6 +908,11 @@ def _run_paddleocr_async_job(
     }
 
 
+def _is_local_paddleocr_url(url: str) -> bool:
+    low = (url or "").lower()
+    return bool(low) and ("aistudio-app.com" not in low) and ("/ocr/jobs" not in low)
+
+
 def run_paddleocr_extract(
     provider: Dict[str, Any],
     image_b64: str,
@@ -916,13 +921,14 @@ def run_paddleocr_extract(
     timeout: int = 180,
     net_opts: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Auto-detect PaddleOCR v2 Async Jobs API (/api/v2/ocr/jobs) vs. v1 Sync API (/layout-parsing)."""
+    """Auto-detect PaddleOCR v2 Async Jobs API (/api/v2/ocr/jobs) vs. Local/LAN PaddleX Serving (/layout-parsing)."""
     url = resolve_endpoint_url(provider, model_id)
     token = (provider.get("api_key") or "").strip()
     if not url:
-        raise RuntimeError("请先填写飞桨 PaddleOCR 的 API 地址（如 https://paddleocr.aistudio-app.com/api/v2/ocr/jobs）")
-    if not token:
-        raise RuntimeError("请先填写飞桨 PaddleOCR 的 Access Token（填入 API 密钥栏）")
+        raise RuntimeError("请先填写飞桨 PaddleOCR 的 API 地址（云端或本地/局域网 /layout-parsing 地址）")
+    is_local = _is_local_paddleocr_url(url)
+    if not is_local and not token:
+        raise RuntimeError("请先填写飞桨 PaddleOCR 云端 Access Token（填入 API 密钥栏）")
 
     if "/ocr/jobs" in url.lower():
         return _run_paddleocr_async_job(
@@ -935,14 +941,15 @@ def run_paddleocr_extract(
             net_opts=net_opts,
         )
 
-    # v1 Sync API (/layout-parsing or /ocr)
-    headers = {"Authorization": f"token {token}"}
+    # Local / LAN PaddleX Serving or Sync API (/layout-parsing or /ocr)
+    headers = {"Authorization": f"token {token}"} if token else {}
     payload: Dict[str, Any] = {
         "file": image_b64,
         "fileType": 1,
         "useDocOrientationClassify": False,
         "useDocUnwarping": False,
         "useChartRecognition": False,
+        "visualize": False,
     }
     res = _http_json(url, method="POST", headers=headers, payload=payload, timeout=timeout, net_opts=net_opts)
     err_code = res.get("errorCode")
@@ -973,11 +980,42 @@ def run_paddleocr_pdf_pages(
     net_opts: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[Callable[[str, int, str], None]] = None,
 ) -> List[Dict[str, Any]]:
-    """Upload a multi-page PDF (or page range batch) to PaddleOCR v2 Async API and split results by page."""
+    """Parse a multi-page PDF via Cloud PaddleOCR v2 Async API (/ocr/jobs) OR Local/LAN PaddleX Serving (/layout-parsing)."""
     url = resolve_endpoint_url(provider, model_id)
     token = (provider.get("api_key") or "").strip()
-    if not url or "/ocr/jobs" not in url.lower():
-        raise RuntimeError("整本 PDF 异步清洗需要飞桨新版异步地址：https://paddleocr.aistudio-app.com/api/v2/ocr/jobs")
+    if not url:
+        raise RuntimeError("请先填写飞桨 PaddleOCR 的 API 地址")
+
+    if _is_local_paddleocr_url(url):
+        if progress_cb:
+            try:
+                progress_cb("parse", 20, "本地/局域网飞桨 PaddleOCR 正在解析 PDF，请稍候...")
+            except Exception:
+                pass
+        headers = {"Authorization": f"token {token}"} if token else {}
+        payload: Dict[str, Any] = {
+            "file": base64.b64encode(pdf_bytes).decode("ascii"),
+            "fileType": 0,
+            "useDocOrientationClassify": False,
+            "useDocUnwarping": False,
+            "useChartRecognition": False,
+            "visualize": False,
+        }
+        res = _http_json(url, method="POST", headers=headers, payload=payload, timeout=max(300, timeout), net_opts=net_opts)
+        err_code = res.get("errorCode")
+        if err_code not in (None, 0):
+            raise RuntimeError(f"本地飞桨返回错误 ({err_code})：{res.get('errorMsg') or json.dumps(res, ensure_ascii=False)[:240]}")
+        texts = _extract_texts_from_paddle_result(res.get("result") or {})
+        base_page = max(1, int(start_page or 1))
+        if progress_cb:
+            try:
+                progress_cb("download", 95, f"本地飞桨解析完成（共返回 {len(texts)} 页）")
+            except Exception:
+                pass
+        return [{"pdf_page": base_page + i, "original": txt} for i, txt in enumerate(texts) if txt.strip()]
+
+    if "/ocr/jobs" not in url.lower():
+        raise RuntimeError("云端整本 PDF 异步清洗需要飞桨新版异步地址：https://paddleocr.aistudio-app.com/api/v2/ocr/jobs")
     if not token:
         raise RuntimeError("请先填写飞桨 PaddleOCR 的 Access Token")
     res = _run_paddleocr_async_job(
@@ -1593,9 +1631,10 @@ def test_connection(
     endpoint = resolve_endpoint_url(provider, model_id)
     try:
         if provider.get("api_type") == "paddleocr":
+            test_b64 = base64.b64encode(_make_test_png_bytes(64, 32)).decode("ascii") if _is_local_paddleocr_url(endpoint) else _TINY_TEST_PNG_B64
             run_paddleocr_extract(
                 provider=provider,
-                image_b64=_TINY_TEST_PNG_B64,
+                image_b64=test_b64,
                 model_id=model_id or "PaddleOCR-VL-1.6",
                 image_mime="image/png",
                 timeout=45,
@@ -1812,6 +1851,8 @@ def run_ocr_and_optional_translate(
     style: str = "academic",
     project: Optional[Dict[str, Any]] = None,
     custom_instruction: str = "",
+    prev_context: str = "",
+    source_prompt: str = "",
     net_opts: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     doc_type_map = {
@@ -1869,6 +1910,8 @@ def run_ocr_and_optional_translate(
 - 输出要求：{trans_req}
 - 版面与批注还原要求：请将整页所有文字完整输出在同一个 original 字符串中，**不要拆分成多个段落对象**；用合理的换行、空行与缩进保持信头、日期、正文、落款与抄送的相对位置；印刷正文之外的手写眉批、涂改或印章请用 [手写眉批: ...]、[涂改: ...]、[印章: ...] 明确标出。
 {f"【项目领域记忆与术语表】{chr(10)}{domain_ctx}" if domain_ctx else ""}
+{f"【本文献/文件夹专属识别提示】{chr(10)}{source_prompt.strip()}" if (source_prompt or "").strip() else ""}
+{f"【上一页末尾衔接语境（仅供判断与衔接，切勿重复转录或重复翻译）】{chr(10)}{prev_context.strip()[:550]}{chr(10)}衔接规则：若当前页在页眉编号、日期、称谓或残句上延续上一页（同一份书信、文稿、报告或会议纪要的续页），请无缝衔接跨页断句、保持人名/机构译法与语气一致，并在 summary 开头注明「续上页」；若当前页是独立新文书开头，请忽略上页语境独立解读。" if (prev_context or "").strip() else ""}
 {f"【附加要求】{custom_instruction}" if custom_instruction else ""}
 
 请严格按以下 JSON 格式返回（整页合并为单一对象，所有字段值均为纯字符串）：

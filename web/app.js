@@ -216,6 +216,7 @@ function isProviderReady(p) {
   if (!p) return false;
   if (p.id === "ollama") return Boolean(p.enabled);
   if (p.api_type === "mineru" && p.base_url && !p.base_url.toLowerCase().includes("mineru.net")) return Boolean(p.enabled);
+  if (p.api_type === "paddleocr" && p.base_url && !p.base_url.toLowerCase().includes("aistudio-app.com") && !p.base_url.toLowerCase().includes("/ocr/jobs")) return Boolean(p.enabled && p.base_url.trim());
   return Boolean(p.api_key && p.api_key.trim());
 }
 
@@ -1576,6 +1577,43 @@ function renderBatchMineruChannels() {
   renderBatchMineruModelOptions(chosen.id);
 }
 
+function renderBatchPaddleModelOptions(pid) {
+  const mSel = $("#batchPaddleModelSelect");
+  if (!mSel) return;
+  const prov = state.providers.find((p) => p.id === pid);
+  const models = (prov && prov.models && prov.models.length)
+    ? prov.models
+    : [{ id: "PaddleOCR-VL", name: "PaddleOCR-VL" }, { id: "PP-StructureV3", name: "PP-StructureV3" }];
+  const prevVal = mSel.value;
+  mSel.innerHTML = models
+    .map((m) => `<option value="${escapeHtml(m.id)}" ${m.id === prevVal ? "selected" : ""}>${escapeHtml(m.name || m.id)}</option>`)
+    .join("");
+}
+
+function renderBatchPaddleChannels() {
+  const wrap = $("#paddleChannelWrap");
+  const chSel = $("#batchPaddleChannelSelect");
+  if (!wrap || !chSel) return;
+  const mode = ($("#pdfBatchModeSelect") && $("#pdfBatchModeSelect").value) || "vlm_pages";
+  const show = mode === "async_clean_paddle";
+  wrap.classList.toggle("hidden", !show);
+  if (!show) return;
+  const pProvs = state.providers.filter((p) => p.api_type === "paddleocr");
+  if (!pProvs.length) return;
+  const prevVal = chSel.value;
+  const chosen = pProvs.find((p) => p.id === prevVal)
+    || pProvs.find((p) => p.id === "paddleocr_local" && isProviderReady(p))
+    || pProvs.find((p) => isProviderReady(p))
+    || pProvs[0];
+  chSel.innerHTML = pProvs
+    .map((p) => {
+      const readyTag = isProviderReady(p) ? "已就绪" : "未配置";
+      return `<option value="${escapeHtml(p.id)}" ${p.id === chosen.id ? "selected" : ""}>${escapeHtml(p.name)}（${readyTag}）</option>`;
+    })
+    .join("");
+  renderBatchPaddleModelOptions(chosen.id);
+}
+
 function updateBatchModalModeUI() {
   const curFolder = getDocFolderName(state.currentDoc);
   const folderBtn = $("#btnScopeFolder");
@@ -1590,6 +1628,7 @@ function updateBatchModalModeUI() {
     }
   }
   renderBatchMineruChannels();
+  renderBatchPaddleChannels();
   const modeVal = $("#pdfBatchModeSelect") ? $("#pdfBatchModeSelect").value : "vlm_pages";
   const rangeWrap = $("#batchPageRangeWrap");
   if (rangeWrap) rangeWrap.classList.toggle("hidden", modeVal !== "translate_range");
@@ -1890,15 +1929,23 @@ async function runBatchQueue() {
       };
     } else if (isAsyncClean) {
       const chosenEngine = pdfMode === "async_clean_paddle" ? "paddleocr" : "mineru";
-      const selectedMineruPid = chosenEngine === "mineru" && $("#batchMineruChannelSelect") ? $("#batchMineruChannelSelect").value : "";
-      const engProv = (selectedMineruPid && state.providers.find((p) => p.id === selectedMineruPid))
+      const selectedChannelPid = chosenEngine === "mineru"
+        ? ($("#batchMineruChannelSelect") ? $("#batchMineruChannelSelect").value : "")
+        : ($("#batchPaddleChannelSelect") ? $("#batchPaddleChannelSelect").value : "");
+      const engProv = (selectedChannelPid && state.providers.find((p) => p.id === selectedChannelPid))
         || state.providers.find((p) => p.id === chosenEngine || p.api_type === chosenEngine);
       const chosenProviderId = (engProv && engProv.id) || chosenEngine;
-      const selectedMineruMid = chosenEngine === "mineru" && $("#batchMineruModelSelect") ? $("#batchMineruModelSelect").value : "";
-      const chosenModelId = selectedMineruMid || (engProv && engProv.models && engProv.models[0] && engProv.models[0].id) || (chosenEngine === "paddleocr" ? "PaddleOCR-VL-1.6" : "auto");
+      const selectedChannelMid = chosenEngine === "mineru"
+        ? ($("#batchMineruModelSelect") ? $("#batchMineruModelSelect").value : "")
+        : ($("#batchPaddleModelSelect") ? $("#batchPaddleModelSelect").value : "");
+      const chosenModelId = selectedChannelMid || (engProv && engProv.models && engProv.models[0] && engProv.models[0].id) || (chosenEngine === "paddleocr" ? "PaddleOCR-VL-1.6" : "auto");
       const isLocalMineru = chosenEngine === "mineru" && engProv && engProv.base_url && !engProv.base_url.toLowerCase().includes("mineru.net");
-      const engineLabel = chosenEngine === "paddleocr" ? "飞桨 PaddleOCR-VL" : (isLocalMineru ? `本地/局域网 MinerU (${chosenModelId})` : `云端 MinerU API (${chosenModelId})`);
-      const batchSize = chosenEngine === "paddleocr" ? 100 : 80;
+      const isLocalPaddle = chosenEngine === "paddleocr" && engProv && engProv.base_url && !engProv.base_url.toLowerCase().includes("aistudio-app.com") && !engProv.base_url.toLowerCase().includes("/ocr/jobs");
+      const engineLabel = chosenEngine === "paddleocr"
+        ? (isLocalPaddle ? `本地/局域网 飞桨 (${chosenModelId})` : `云端 飞桨 PaddleOCR (${chosenModelId})`)
+        : (isLocalMineru ? `本地/局域网 MinerU (${chosenModelId})` : `云端 MinerU API (${chosenModelId})`);
+      const batchSize = chosenEngine === "paddleocr" ? (isLocalPaddle ? 10 : 100) : 80;
+      const testFirst10 = Boolean($("#batchTestFirst10") && $("#batchTestFirst10").checked);
       let totalCleaned = 0;
       let doneDocs = 0;
       let imgCounter = 0;
@@ -2187,6 +2234,8 @@ async function triggerOcr(includeTranslation) {
         append: state.viewer.isPdf,
         pdf_page: state.viewer.isPdf ? state.viewer.pdfPage : null,
         source_ref: srcRef,
+        prev_context: getCrossPagePrevContext(),
+        source_prompt: ($("#docSourcePromptInput")?.value || state.currentDoc?.source_prompt || "").trim(),
       }),
     });
     state.currentDoc = data.document;
@@ -2240,6 +2289,7 @@ async function triggerTranslateOnly() {
   }
   const isMulti = segs.length > 1;
   const activeIdx = Math.max(0, Math.min(state.activeSegIndex, segs.length - 1));
+  captureTranslationUndoSnapshot(activeIdx);
   showLoading(isMulti ? `正在精译当前页（${getSegLabel(segs[activeIdx], activeIdx)} · 自动衔接上页语境）...` : "正在按项目术语表执行两步精译与流畅度润色...");
   try {
     const data = await api("/api/ai/translate", {
@@ -2252,6 +2302,7 @@ async function triggerTranslateOnly() {
         target_lang: $("#targetLangSelect").value,
         style: $("#transStyleSelect").value,
         deep_polish: true,
+        prev_context: getCrossPagePrevContext(),
       }),
     });
     state.currentDoc = data.document;
@@ -5415,6 +5466,24 @@ function initV34V35Features() {
       const vaultPath = ($("#obsVaultPath")?.value || "").trim();
       if (!vaultPath) return toast("请先填写 Obsidian Vault 本地绝对路径", "error");
       if (state.currentDoc) await saveCurrentDocument(true);
+      try {
+        const diff = await api("/api/obsidian/preview-sync-diff", {
+          method: "POST",
+          body: JSON.stringify({
+            project_id: pid,
+            vault_path: vaultPath,
+            subfolder: ($("#obsSubfolder")?.value || "DocuLabSources").trim(),
+            notes_only: $("#obsNotesOnly") ? $("#obsNotesOnly").checked : false,
+          }),
+        });
+        const mocAct = diff.moc_exists ? "更新" : "新建";
+        const ok = window.confirm(
+          `同步前变动预览：\n· 将新建 ${diff.create_count} 篇文献笔记\n· 将增量更新 ${diff.update_count} 篇已有笔记（保留个人批注）\n· 跳过 ${diff.skip_count} 篇未处理/无笔记文献\n· 同时${mocAct}项目总览：${diff.moc_name}\n\n确认写入 Obsidian Vault 吗？`
+        );
+        if (!ok) return;
+      } catch (e) {
+        return toast(e.message, "error");
+      }
       showLoading("正在增量同步当前项目全部已处理文献并更新项目总览 MOC...");
       try {
         const res = await api("/api/obsidian/sync-project", {
@@ -5677,6 +5746,459 @@ function initV351Features() {
 document.addEventListener("DOMContentLoaded", () => {
   initApp();
   initV34V35Features();
+initV36Features();
   initV351Features();
 });
 
+
+
+/* ==================== v3.6.0 Modular Enhancements ==================== */
+let _autoSaveTimer = null;
+let _lastTransUndo = null;
+let _syncScrollLock = false;
+const BATCH_CKPT_KEY = "doculab_v36_batch_ckpt";
+
+function getCrossPagePrevContext() {
+  const chk = $("#chkCrossPageContext");
+  if (chk && !chk.checked) return "";
+  if (!state.currentDoc) return "";
+  if (state.viewer.isPdf) {
+    const curP = state.viewer.pdfPage || 1;
+    const segs = state.currentDoc.segments || [];
+    let best = null;
+    for (const s of segs) {
+      const sp = getSegPdfPage(s);
+      if (sp && sp < curP && ((s.original || "").trim() || (s.translation || "").trim())) {
+        if (!best || sp > getSegPdfPage(best)) best = s;
+      }
+    }
+    if (best) {
+      const o = (best.original || "").trim().slice(-260);
+      const t = (best.translation || "").trim().slice(-240);
+      return `[PDF第${getSegPdfPage(best)}页末尾]\n原文：${o}${t ? "\n译文：" + t : ""}`;
+    }
+    return "";
+  }
+  const sib = getCurrentFolderSiblings(state.currentDoc);
+  if (sib.docs.length > 1 && sib.index > 0) {
+    for (let i = sib.index - 1; i >= Math.max(0, sib.index - 2); i--) {
+      const prevDoc = sib.docs[i];
+      const pSegs = (prevDoc && prevDoc.segments) || [];
+      if (pSegs.length) {
+        const lastS = pSegs[pSegs.length - 1];
+        const o = (lastS.original || "").trim().slice(-260);
+        const t = (lastS.translation || "").trim().slice(-240);
+        if (o || t) return `[同文件夹上一张：${prevDoc.title}]\n原文：${o}${t ? "\n译文：" + t : ""}`;
+      }
+    }
+  }
+  return "";
+}
+
+function captureTranslationUndoSnapshot(segIdx) {
+  if (!state.currentDoc) return;
+  const segs = state.currentDoc.segments || [];
+  const s = segs[segIdx];
+  if (!s) return;
+  _lastTransUndo = {
+    docId: state.currentDoc.id,
+    segIndex: segIdx,
+    translation: s.translation || "",
+    note: s.note || "",
+  };
+  const btn = $("#btnUndoTranslation");
+  if (btn) btn.classList.remove("hidden");
+}
+
+function updateBottomDockIndicators() {
+  const hasUser = Boolean(($("#docNotesInput")?.value || "").trim());
+  const hasPage = Boolean(($("#activeSegNoteInput")?.value || "").trim());
+  if ($("#dotUserNote")) $("#dotUserNote").classList.toggle("hidden", !hasUser);
+  if ($("#dotPageNote")) $("#dotPageNote").classList.toggle("hidden", !hasPage);
+}
+
+function scheduleAutoSaveV36() {
+  updateBottomDockIndicators();
+  if (!state.currentDoc) return;
+  if (_autoSaveTimer) clearTimeout(_autoSaveTimer);
+  const badge = $("#autoSaveBadge");
+  if (badge) {
+    badge.textContent = "编辑中...";
+    badge.classList.remove("hidden");
+  }
+  _autoSaveTimer = setTimeout(async () => {
+    try {
+      await saveCurrentDocument(true);
+      if (badge) {
+        badge.textContent = "已自动保存";
+        badge.classList.remove("hidden");
+        setTimeout(() => {
+          if (badge.textContent === "已自动保存") badge.classList.add("hidden");
+        }, 2200);
+      }
+    } catch (_) {}
+  }, 2000);
+}
+
+function parseDocYearMonth(doc) {
+  const candidates = [
+    doc.era || "",
+    (doc.bib && doc.bib.year) || "",
+    doc.title || "",
+    doc.summary || "",
+  ].join(" ");
+  const monthMap = {
+    jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+    may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
+    sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+  };
+  let m = candidates.match(/\b(1[0-9]{3}|20[0-2][0-9])\s*[-/.年]\s*(1[0-2]|0?[1-9])(?:\s*月|\b)/);
+  if (m) {
+    const y = parseInt(m[1], 10), mo = parseInt(m[2], 10);
+    return { key: y * 100 + mo, label: `${y}年${String(mo).padStart(2, "0")}月` };
+  }
+  m = candidates.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(?:\d{1,2},?\s+)?(1[0-9]{3}|20[0-2][0-9])\b/i);
+  if (m) {
+    const mo = monthMap[m[1].toLowerCase()] || 0;
+    const y = parseInt(m[2], 10);
+    return { key: y * 100 + mo, label: `${y}年${String(mo).padStart(2, "0")}月` };
+  }
+  m = candidates.match(/\b(1[0-9]{3}|20[0-2][0-9])\b/);
+  if (m) {
+    const y = parseInt(m[1], 10);
+    return { key: y * 100, label: `${y}年` };
+  }
+  return { key: 999999, label: "未标明日期" };
+}
+
+async function copyCurrentDocAsWordHtml() {
+  if (!state.currentDoc) return toast("请先选择一篇文献", "error");
+  const d = state.currentDoc;
+  const segs = d.segments || [];
+  if (!segs.length) return toast("当前文献尚无已识别内容", "info");
+  const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br/>");
+  const blocks = [
+    `<h2 style="font-family:'PingFang SC','Microsoft YaHei',sans-serif;color:#14263d;">${esc(d.title)}</h2>`,
+    d.era ? `<p style="color:#64748b;font-size:10.5pt;">年代：${esc(d.era)}</p>` : "",
+    d.summary ? `<p style="background:#f1f5f9;padding:8px 12px;font-size:10.5pt;"><strong>提要：</strong>${esc(d.summary)}</p>` : "",
+  ];
+  segs.forEach((s, idx) => {
+    const lbl = getSegLabel(s, idx);
+    blocks.push(`<h4 style="margin-top:14px;color:#1a5bc4;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">${esc(lbl)}</h4>`);
+    if ((s.original || "").trim()) {
+      blocks.push(`<p style="font-family:Cambria,Georgia,serif;font-size:11pt;line-height:1.65;">${esc(s.original)}</p>`);
+    }
+    if ((s.translation || "").trim()) {
+      blocks.push(`<p style="font-family:'Songti SC',SimSun,serif;font-size:11pt;line-height:1.75;">${esc(s.translation)}</p>`);
+    }
+    if ((s.note || "").trim()) {
+      blocks.push(`<p style="margin-left:18px;color:#475569;font-size:9.5pt;"><em>【校注】</em>${esc(s.note)}</p>`);
+    }
+    if ((s.user_note || "").trim()) {
+      blocks.push(`<p style="margin-left:18px;color:#1e3a5f;font-size:10pt;"><strong>【研究笔记】</strong>${esc(s.user_note)}</p>`);
+    }
+  });
+  const htmlStr = `<!DOCTYPE html><html><meta charset="utf-8"><body>${blocks.filter(Boolean).join("\n")}</body></html>`;
+  const plainStr = segs.map((s, i) => `【${getSegLabel(s, i)}】\n${s.original || ""}\n\n${s.translation || ""}`).join("\n\n");
+  try {
+    if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([htmlStr], { type: "text/html" }),
+          "text/plain": new Blob([plainStr], { type: "text/plain" }),
+        }),
+      ]);
+    } else {
+      await navigator.clipboard.writeText(plainStr);
+    }
+    toast("已复制为 Word 友好富文本，直接粘贴进 Word 即可保留 Cambria 原文与中文排版", "success");
+  } catch (e) {
+    await navigator.clipboard.writeText(plainStr).catch(() => {});
+    toast("已复制纯文本（浏览器限制富文本剪贴板时自动回退）", "info");
+  }
+}
+
+function initV36Features() {
+  // 1. Expandable single-line summary
+  const sumEl = $("#docSummaryDisplay");
+  if (sumEl) {
+    sumEl.title = "点击展开或收起完整提要";
+    sumEl.addEventListener("click", () => sumEl.classList.toggle("expanded"));
+  }
+
+  // 2. Unified bottom dual-tab collapsible dock
+  const dockTabs = $("#bottomDockTabs");
+  if (dockTabs) {
+    dockTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest(".dock-tab");
+      if (!btn) return;
+      const tab = btn.dataset.dockTab;
+      $$("#bottomDockTabs .dock-tab").forEach((b) => b.classList.toggle("active", b === btn));
+      const isUser = tab === "user";
+      if ($("#docNotesInput")) $("#docNotesInput").classList.toggle("hidden", !isUser);
+      if ($("#pageNoteDock")) $("#pageNoteDock").classList.toggle("hidden", isUser);
+      if ($("#userNoteBadge")) $("#userNoteBadge").classList.toggle("hidden", !isUser);
+      if ($("#pageNoteBadge")) $("#pageNoteBadge").classList.toggle("hidden", isUser);
+      if ($("#notesFooter") && $("#notesFooter").classList.contains("collapsed")) {
+        $("#notesFooter").classList.remove("collapsed");
+        localStorage.setItem("doculab_dock_collapsed", "0");
+      }
+    });
+  }
+  const toggleDockBtn = $("#btnToggleBottomDock");
+  if (toggleDockBtn && $("#notesFooter")) {
+    if (localStorage.getItem("doculab_dock_collapsed") === "1") {
+      $("#notesFooter").classList.add("collapsed");
+    }
+    toggleDockBtn.addEventListener("click", () => {
+      const collapsed = $("#notesFooter").classList.toggle("collapsed");
+      localStorage.setItem("doculab_dock_collapsed", collapsed ? "1" : "0");
+    });
+  }
+
+  // 3. Per-source prompt sync + thin-paper bleed-through quick chip
+  const spInput = $("#docSourcePromptInput");
+  if (spInput) {
+    spInput.addEventListener("change", async () => {
+      if (!state.currentDoc) return;
+      state.currentDoc.source_prompt = spInput.value.trim();
+      try {
+        await api(`/api/documents/${encodeURIComponent(state.currentDoc.id)}`, {
+          method: "PUT",
+          body: JSON.stringify({ source_prompt: state.currentDoc.source_prompt }),
+        });
+        toast("已保存本文献专属识别提示", "success");
+      } catch (_) {}
+    });
+  }
+  if ($("#btnInsertBleedTip") && spInput) {
+    $("#btnInsertBleedTip").addEventListener("click", () => {
+      const tip = "仅识别表层深黑清晰文字，忽略浅灰虚化的背面或下一页透字。";
+      if (!spInput.value.includes("透字")) {
+        spInput.value = spInput.value.trim() ? `${spInput.value.trim()} ${tip}` : tip;
+        spInput.dispatchEvent(new Event("change"));
+      }
+    });
+  }
+  if (typeof renderCurrentDocument === "function") {
+    const origFn = renderCurrentDocument;
+    renderCurrentDocument = function (opts = {}) {
+      origFn(opts);
+      if ($("#docSourcePromptInput")) {
+        $("#docSourcePromptInput").value = (state.currentDoc && state.currentDoc.source_prompt) || "";
+      }
+      if ($("#btnUndoTranslation") && (!_lastTransUndo || !state.currentDoc || _lastTransUndo.docId !== state.currentDoc.id)) {
+        $("#btnUndoTranslation").classList.add("hidden");
+      }
+      setTimeout(updateBottomDockIndicators, 30);
+    };
+  }
+
+  // 4. Proportional gentle synced scrolling between Original & Translation textareas
+  const segWrap = $("#segmentsContainer");
+  if (segWrap) {
+    segWrap.addEventListener("scroll", (e) => {
+      const ta = e.target;
+      if (!ta || ta.tagName !== "TEXTAREA" || _syncScrollLock) return;
+      if (!segWrap.classList.contains("mode-side")) return;
+      const card = ta.closest(".segment-card");
+      if (!card) return;
+      const origTa = card.querySelector(".seg-col-orig textarea");
+      const transTa = card.querySelector(".seg-col-trans textarea");
+      if (!origTa || !transTa || (ta !== origTa && ta !== transTa)) return;
+      const other = ta === origTa ? transTa : origTa;
+      const maxSelf = ta.scrollHeight - ta.clientHeight;
+      const maxOther = other.scrollHeight - other.clientHeight;
+      if (maxSelf <= 0 || maxOther <= 0) return;
+      _syncScrollLock = true;
+      other.scrollTop = Math.round((ta.scrollTop / maxSelf) * maxOther);
+      requestAnimationFrame(() => { _syncScrollLock = false; });
+    }, true);
+
+    // 5. Auto-save on edit (2s debounce)
+    segWrap.addEventListener("input", (e) => {
+      if (e.target && e.target.tagName === "TEXTAREA") scheduleAutoSaveV36();
+    });
+  }
+  if ($("#docNotesInput")) $("#docNotesInput").addEventListener("input", scheduleAutoSaveV36);
+  if ($("#activeSegNoteInput")) $("#activeSegNoteInput").addEventListener("input", scheduleAutoSaveV36);
+
+  // 6. Undo translation button
+  if ($("#btnUndoTranslation")) {
+    $("#btnUndoTranslation").addEventListener("click", async () => {
+      if (!_lastTransUndo || !state.currentDoc || _lastTransUndo.docId !== state.currentDoc.id) return;
+      const segs = state.currentDoc.segments || [];
+      const s = segs[_lastTransUndo.segIndex];
+      if (!s) return;
+      s.translation = _lastTransUndo.translation;
+      s.note = _lastTransUndo.note;
+      state.activeSegIndex = _lastTransUndo.segIndex;
+      renderSegments();
+      await saveCurrentDocument(true);
+      _lastTransUndo = null;
+      $("#btnUndoTranslation").classList.add("hidden");
+      toast("已撤回并恢复上一版译文", "success");
+    });
+  }
+
+  // 7. PaddleOCR channel selector listener
+  if ($("#batchPaddleChannelSelect")) {
+    $("#batchPaddleChannelSelect").addEventListener("change", (e) => renderBatchPaddleModelOptions(e.target.value));
+  }
+
+  // 8. One-click safe local backup
+  if ($("#btnQuickBackup")) {
+    $("#btnQuickBackup").addEventListener("click", () => {
+      const includeUp = window.confirm("一键安全备份本地数据（.zip）：\n\n点「确定」：打包数据库 + 全部已导入扫描件（完整备份，文件较大）\n点「取消」：仅备份数据库 doculab.db（含全部项目、译文与笔记，极速轻量）");
+      const url = `/api/backup/download?include_uploads=${includeUp ? "1" : "0"}`;
+      window.open(url, "_blank");
+      toast("正在生成并下载本地数据备份...", "success");
+    });
+  }
+
+  // 9. Project Memory Pack Export & Import
+  if ($("#btnExportMemoryPack")) {
+    $("#btnExportMemoryPack").addEventListener("click", async () => {
+      if (!state.currentProjectId) return toast("请先选择一个研究项目", "error");
+      try {
+        const pack = await api(`/api/projects/${encodeURIComponent(state.currentProjectId)}/memory-pack`);
+        const blob = new Blob([JSON.stringify(pack, null, 2)], { type: "application/json;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${(pack.project?.name || "DocuLab")}_课题记忆与术语包.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast("已导出课题记忆与术语包（不含任何个人档案与笔记）", "success");
+      } catch (e) { toast(e.message, "error"); }
+    });
+  }
+  if ($("#btnImportMemoryPack") && $("#memoryPackFileInput")) {
+    $("#btnImportMemoryPack").addEventListener("click", () => $("#memoryPackFileInput").click());
+    $("#memoryPackFileInput").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file || !state.currentProjectId) return;
+      try {
+        const pack = JSON.parse(await file.text());
+        const res = await api(`/api/projects/${encodeURIComponent(state.currentProjectId)}/memory-pack`, {
+          method: "POST",
+          body: JSON.stringify(pack),
+        });
+        await loadProjects();
+        renderProjectMemoryView();
+        toast(`导入成功！已合并 ${res.added_glossary || 0} 条新术语并更新领域记忆`, "success");
+      } catch (err) { toast(`导入失败：${err.message}`, "error"); }
+    });
+  }
+
+  // 10. Year+Month chronological sort in Project Memory
+  const chronoSel = $("#projChronoSortSelect");
+  if (chronoSel) {
+    chronoSel.addEventListener("change", () => {
+      const mode = chronoSel.value;
+      const listEl = $("#projTabBib .archive-list") || $("#projTabBib #archiveDocList") || $("#projTabBib");
+      if (!listEl) return;
+      if (mode === "default") {
+        if (typeof renderProjectMemoryView === "function") renderProjectMemoryView();
+        return;
+      }
+      const docs = [...(state.documents || [])];
+      docs.sort((a, b) => {
+        const ka = parseDocYearMonth(a).key;
+        const kb = parseDocYearMonth(b).key;
+        if (ka === 999999 && kb === 999999) return 0;
+        if (ka === 999999) return 1;
+        if (kb === 999999) return -1;
+        return mode === "chrono_asc" ? ka - kb : kb - ka;
+      });
+      const groups = new Map();
+      docs.forEach((d) => {
+        const g = parseDocYearMonth(d).label;
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(d);
+      });
+      const htmlParts = [];
+      for (const [label, items] of groups.entries()) {
+        htmlParts.push(`<div class="chrono-group-head">📅 ${escapeHtml(label)}（${items.length} 篇）</div>`);
+        items.forEach((d) => {
+          const segs = d.segments || [];
+          const noted = segs.filter((s) => (s.user_note || "").trim()).length;
+          htmlParts.push(
+            `<div class="bib-item-row" style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;background:var(--surface-tint);margin-bottom:6px;cursor:pointer;" onclick="switchView('workbench');selectDocument('${escapeHtml(d.id)}')">` +
+            `<div><strong>${escapeHtml(d.title)}</strong> <span style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(d.era || "")}</span></div>` +
+            `<span style="font-size:11.5px;color:var(--text-muted);">已处理 ${segs.length} 页${noted ? ` · ${noted} 条笔记` : ""}</span>` +
+            `</div>`
+          );
+        });
+      }
+      listEl.innerHTML = htmlParts.join("") || `<div style="padding:16px;color:var(--text-muted);text-align:center;">当前项目暂无文献</div>`;
+    });
+  }
+
+  // 11. Word-friendly rich HTML copy
+  if ($("#btnObsCopyWord")) {
+    $("#btnObsCopyWord").addEventListener("click", copyCurrentDocAsWordHtml);
+  }
+
+  // 11b. Batch resume/discard & retry failed pages
+  const showResumeIfNeeded = () => {
+    const banner = $("#batchResumeBanner");
+    if (!banner) return;
+    try {
+      const raw = localStorage.getItem(BATCH_CKPT_KEY);
+      if (!raw) { banner.classList.add("hidden"); return; }
+      const ck = JSON.parse(raw);
+      if (ck && ck.docTitle) {
+        if ($("#batchResumeText")) $("#batchResumeText").textContent = `上次处理「${ck.docTitle}」时中断（已完成 ${ck.done || 0}/${ck.total || "?"}），可继续从未处理页续跑`;
+        banner.classList.remove("hidden");
+      }
+    } catch (_) { banner.classList.add("hidden"); }
+  };
+  if ($("#btnBatchDiscard")) {
+    $("#btnBatchDiscard").addEventListener("click", () => {
+      localStorage.removeItem(BATCH_CKPT_KEY);
+      if ($("#batchResumeBanner")) $("#batchResumeBanner").classList.add("hidden");
+      toast("已清除上次中断记录", "info");
+    });
+  }
+  if ($("#btnBatchResume")) {
+    $("#btnBatchResume").addEventListener("click", () => {
+      if ($("#batchResumeBanner")) $("#batchResumeBanner").classList.add("hidden");
+      if ($("#btnStartBatch")) $("#btnStartBatch").click();
+    });
+  }
+  if ($("#btnRetryFailedBatch")) {
+    $("#btnRetryFailedBatch").addEventListener("click", () => {
+      $("#btnRetryFailedBatch").classList.add("hidden");
+      if ($("#btnStartBatch")) $("#btnStartBatch").click();
+    });
+  }
+  if ($("#btnBatchProcess")) {
+    $("#btnBatchProcess").addEventListener("click", () => setTimeout(showResumeIfNeeded, 50));
+  }
+
+  // 12. Global deep-reading shortcuts (Cmd/Ctrl+S, Cmd/Ctrl+Shift+F, Esc)
+  document.addEventListener("keydown", (e) => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "s") {
+      if ($("#view-workbench") && $("#view-workbench").classList.contains("active") && state.currentDoc) {
+        e.preventDefault();
+        saveCurrentDocument(false);
+      }
+    } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
+      if ($("#btnFocusMode")) {
+        e.preventDefault();
+        $("#btnFocusMode").click();
+      }
+    } else if (e.key === "Escape") {
+      const openModal = document.querySelector(".modal-backdrop:not(.hidden)");
+      if (openModal) {
+        openModal.classList.add("hidden");
+        return;
+      }
+      if (document.body.classList.contains("focus-mode") && $("#btnFocusMode")) {
+        $("#btnFocusMode").click();
+      }
+    }
+  });
+}

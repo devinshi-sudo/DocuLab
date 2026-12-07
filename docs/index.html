@@ -335,15 +335,15 @@
   <main class="container">
     <!-- Hero -->
     <section class="hero">
-      <div class="hero-badge">Version 3.5.3 · GNU AGPL-3.0 开源 · macOS &amp; Windows</div>
+      <div class="hero-badge">Version 3.6.0 · GNU AGPL-3.0 开源 · macOS &amp; Windows</div>
       <h1>把古籍、档案与 AI 精读<br />收进一个本地便携文件夹</h1>
       <p class="hero-lead">
         DocuLab（史师傅厨房）是面向历史学与人文社科研究者的本地优先 AI 文献研读工作台。
         无需配置复杂环境，打通「原件对照精读 → 课题术语记忆 → Obsidian 知识同步」完整学术动线。
       </p>
       <div class="hero-actions">
-        <a class="btn btn-primary" id="btnDownloadRelease" href="#" target="_blank" rel="noopener">下载便携版 v3.5.3</a>
-        <a class="btn btn-soft" id="btnReadManual" href="./DocuLab_史师傅厨房_安装与使用说明书_v3.5.2.pdf" target="_blank" rel="noopener">阅读新手图文说明书 (PDF)</a>
+        <a class="btn btn-primary" id="btnDownloadRelease" href="#" target="_blank" rel="noopener">下载便携版 v3.6.0</a>
+        <a class="btn btn-soft" id="btnReadManual" href="./DocuLab_史师傅厨房_安装与使用说明书_v3.6.0.pdf" target="_blank" rel="noopener">阅读新手图文说明书 (PDF)</a>
         <a class="btn btn-ghost" id="btnViewRepo" href="#" target="_blank" rel="noopener">GitHub 源码 ↗</a>
       </div>
       <div class="hero-facts">
@@ -418,7 +418,7 @@
         <div class="card">
           <h3>macOS 启动步骤</h3>
           <ol class="step-list">
-            <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载并解压 <code>DocuLab-v3.5.3-完整便携版-Mac-Win.zip</code>。</span></li>
+            <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载并解压 <code>DocuLab-v3.6.0-完整便携版-Mac-Win.zip</code>。</span></li>
             <li><span class="step-idx">2</span><span>双击文件夹内的 <code>启动_macOS.command</code>（首次提示安全限制时右键选「打开」）。</span></li>
             <li><span class="step-idx">3</span><span>浏览器自动打开工作台，在左侧「模型设置」填入任意 API Key 测试通过即可开始。</span></li>
           </ol>
@@ -447,7 +447,7 @@
         <div>
           <h4 style="font-size:13.5px;color:var(--text-main);margin-bottom:6px;">如何致谢 / 引用本工具</h4>
           <div class="cite-box">
-            <span id="citationText">Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.5.3, 2026.</span>
+            <span id="citationText">Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.6.0, 2026.</span>
             <button type="button" class="btn-copy" id="btnCopyCite">复制引用</button>
           </div>
         </div>
@@ -481,7 +481,7 @@
       if (repoUrl) {
         dlBtn.href = `${repoUrl}/releases/latest`;
         repoBtn.href = repoUrl;
-        citeEl.textContent = `Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.5.3, 2026. Available at: ${repoUrl}`;
+        citeEl.textContent = `Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.6.0, 2026. Available at: ${repoUrl}`;
       } else {
         dlBtn.href = "#quickstart";
         dlBtn.removeAttribute("target");

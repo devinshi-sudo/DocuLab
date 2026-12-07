@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title DocuLab (ShiShiFu Kitchen) v3.5.3
+title DocuLab (ShiShiFu Kitchen) v3.6.0
 echo ==================================================
-echo   Starting DocuLab v3.5.3 (Windows)
+echo   Starting DocuLab v3.6.0 (Windows)
 echo   Tip: Minimize this window while using DocuLab.
 echo   (Or double-click "静默启动_Windows.vbs" for no console window)
 echo ==================================================

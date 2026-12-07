@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>史师傅厨房 · AI 史料研读工作台</title>
   <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
-  <link rel="stylesheet" href="/styles.css?v=3.5.3" />
+  <link rel="stylesheet" href="/styles.css?v=3.6.0" />
   <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
 </head>
 <body>
@@ -62,7 +62,7 @@
         <div>
           <div class="brand-name" id="brandNameDisplay">史师傅厨房</div>
           <div class="brand-sub" id="brandSubDisplay">AI 史料研读工作台</div>
-          <button class="brand-ver-btn" id="btnAppVersion" title="点击查看版本、开发者与免责声明">Version 3.5.3</button>
+          <button class="brand-ver-btn" id="btnAppVersion" title="点击查看版本、开发者与免责声明">Version 3.6.0</button>
         </div>
       </div>
 
@@ -104,6 +104,7 @@
         <div class="service-panel service-panel-slim">
           <span id="serviceStatusBadge" class="svc-badge"><span class="status-dot on"></span>运行中</span>
           <div class="svc-btn-inline">
+            <button class="icon-btn svc-mini-btn" id="btnQuickBackup" title="一键备份本地数据库 (.zip)"><svg class="ui-ic ui-ic-xs"><use href="#ic-download"/></svg></button>
             <button class="icon-btn svc-mini-btn" id="btnStartServer" title="启动本地服务"><svg class="ui-ic ui-ic-xs"><use href="#ic-play"/></svg></button>
             <button class="icon-btn svc-mini-btn" id="btnStopServer" title="停止本地服务"><svg class="ui-ic ui-ic-xs"><use href="#ic-power"/></svg></button>
           </div>
@@ -197,6 +198,19 @@
                       <option value="fluent">深度润色（极佳流畅度）</option>
                       <option value="literal">逐句直译（语文学对照）</option>
                     </select>
+                  </div>
+                </div>
+                <div class="param-extra-v36">
+                  <label class="checkbox-row" style="margin:0;font-size:12px;">
+                    <input type="checkbox" id="chkCrossPageContext" checked />
+                    <span>跨页衔接上页语境（自动承接同文件夹前图或上一页多页书信/文稿）</span>
+                  </label>
+                  <div class="param-source-prompt-row">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                      <label for="docSourcePromptInput" style="font-size:11.5px;color:var(--text-muted);font-weight:600;">本文献专属提示（选填，仅对当前文献生效）</label>
+                      <button type="button" class="btn-chip-mini" id="btnInsertBleedTip" title="填入薄纸/洋葱纸防透字提示">＋ 薄纸防透字</button>
+                    </div>
+                    <input type="text" id="docSourcePromptInput" class="select-sm" style="width:100%;" placeholder="例如：仅识别表层深黑清晰文字，忽略浅灰虚化的背面或下一页透字。" />
                   </div>
                 </div>
               </div>
@@ -320,6 +334,7 @@
                 </span>
                 <button class="icon-btn" id="btnOpenDocSearch" title="文内快速查找 (Ctrl/Cmd + F)"><svg class="ui-ic ui-ic-xs"><use href="#ic-search"/></svg></button>
                 <button class="btn btn-ghost btn-xs" id="btnAddSegment">＋ 新增页</button>
+                <button class="btn btn-ghost btn-xs hidden" id="btnUndoTranslation" title="撤回刚才的精译或润色，恢复上一版译文">↩ 撤回译文</button>
                 <button class="btn btn-soft btn-xs" id="btnSaveSegments" title="保存校对 (Ctrl/Cmd + S)"><svg class="ui-ic ui-ic-xs"><use href="#ic-save"/></svg>保存</button>
               </div>
             </div>
@@ -353,24 +368,27 @@
 
             <div class="segments-container mode-side" id="segmentsContainer"></div>
 
-            <div class="splitter-h" id="splitPageNote" title="上下拖动调整本页校注提示区高度"></div>
+            <div class="splitter-h" id="splitNotesFooter" title="上下拖动调整底部笔记与校注区高度"></div>
+            <div class="splitter-h hidden" id="splitPageNote"></div>
 
-            <div class="dock-panel page-note-dock" id="pageNoteDock">
-              <div class="dock-header">
-                <label class="dock-label" for="activeSegNoteInput">本页校注提示（专名考释、古拼写、边注与模糊字迹说明）</label>
-                <span class="dock-page-badge" id="pageNoteBadge"></span>
+            <div class="dock-unified" id="notesFooter">
+              <div class="dock-unified-header">
+                <div class="dock-tabs" id="bottomDockTabs">
+                  <button type="button" class="dock-tab active" data-dock-tab="user">个人笔记<span class="dock-dot hidden" id="dotUserNote"></span></button>
+                  <button type="button" class="dock-tab" data-dock-tab="editorial">本页校注<span class="dock-dot hidden" id="dotPageNote"></span></button>
+                </div>
+                <div class="dock-unified-right">
+                  <span class="dock-page-badge" id="userNoteBadge"></span>
+                  <span class="dock-page-badge hidden" id="pageNoteBadge"></span>
+                  <button type="button" class="icon-btn dock-collapse-btn" id="btnToggleBottomDock" title="折叠或展开底部笔记区"><svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-down"/></svg></button>
+                </div>
               </div>
-              <textarea id="activeSegNoteInput" placeholder="本页校注提示（AI 识别后自动填充，也可手动补充或修改）..."></textarea>
-            </div>
-
-            <div class="splitter-h" id="splitNotesFooter" title="上下拖动调整个人校勘与研究笔记区高度"></div>
-
-            <div class="dock-panel notes-footer" id="notesFooter">
-              <div class="dock-header">
-                <label class="dock-label" for="docNotesInput">本页个人校勘与研究笔记（与当前页联动，同步 Obsidian 时自动附带到本页）</label>
-                <span class="dock-page-badge" id="userNoteBadge"></span>
+              <div class="dock-unified-body" id="bottomDockBody">
+                <textarea id="docNotesInput" rows="2" placeholder="记录针对当前页的史料考证、疑问或与其他档案的关联（停止输入 2 秒自动保存）..."></textarea>
+                <div class="hidden" id="pageNoteDock">
+                  <textarea id="activeSegNoteInput" rows="2" placeholder="本页校注提示（AI 识别后自动填充，也可手动补充或修改）..."></textarea>
+                </div>
               </div>
-              <textarea id="docNotesInput" rows="2" placeholder="记录针对当前页的史料考证、疑问或与其他档案的关联..."></textarea>
             </div>
           </div>
 
@@ -434,6 +452,9 @@
               <div class="card-header">
                 <h3>专属术语对照表（Glossary）</h3>
                 <div class="btn-row" style="gap:6px;">
+                  <button class="btn btn-ghost btn-xs" id="btnExportMemoryPack" title="仅导出本项目领域记忆与术语表（不含任何个人档案和笔记），方便与同行共享">导出记忆包</button>
+                  <button class="btn btn-ghost btn-xs" id="btnImportMemoryPack" title="导入同行分享的课题记忆与术语包 (.json)">导入记忆包</button>
+                  <input type="file" id="memoryPackFileInput" accept=".json" class="hidden" />
                   <button class="btn btn-soft btn-xs" id="btnSuggestGlossary" title="扫描本项目已处理文献，由 AI 提取建议统一译法的候选专名"><svg class="ui-ic ui-ic-xs"><use href="#ic-sparkle"/></svg>AI 提取候选术语</button>
                   <button class="btn btn-soft btn-xs" id="btnAddGlossaryRow">＋ 添加术语</button>
                 </div>
@@ -455,6 +476,11 @@
                   <button type="button" class="proj-subtab" data-proj-tab="notes">笔记总览 <span class="subtab-count" id="projNotesCount"></span></button>
                 </div>
                 <div class="btn-row" style="gap:6px;" id="projBibActions">
+                  <select id="projChronoSortSelect" class="select-sm" title="按史料年代与月份编年梳理文献">
+                    <option value="default">默认顺序</option>
+                    <option value="chrono_asc">编年正序（年-月 ↑）</option>
+                    <option value="chrono_desc">编年倒序（年-月 ↓）</option>
+                  </select>
                   <select id="bibExportStyleSelect" class="select-sm" title="切换书目与参考文献格式">
                     <option value="lishi">《历史研究》规范</option>
                     <option value="chicago">Chicago 17th</option>
@@ -555,6 +581,7 @@
               <button class="btn btn-soft" id="btnObsSyncProject" title="增量同步当前项目全部已处理文献，并自动维护《项目名》_研究总览.md (MOC)"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>同步整项目 + 总览 MOC</button>
               <button class="btn btn-ghost" id="btnObsOpenUri">obsidian:// 新建</button>
               <button class="btn btn-ghost" id="btnObsCopyMd"><svg class="ui-ic ui-ic-sm"><use href="#ic-copy"/></svg>复制 Markdown</button>
+              <button class="btn btn-ghost" id="btnObsCopyWord" title="复制为 Word 友好排版（富文本 HTML，粘贴进 Word 自动保留标题、Cambria 原文、译文与校注）"><svg class="ui-ic ui-ic-sm"><use href="#ic-file"/></svg>复制 Word 格式</button>
               <button class="btn btn-ghost" id="btnObsDownloadMd"><svg class="ui-ic ui-ic-sm"><use href="#ic-download"/></svg>下载 .md</button>
               <button class="btn btn-ghost" id="btnObsExportBib" title="导出本项目标准 BibTeX 书目文件，可直接导入 Zotero / LaTeX"><svg class="ui-ic ui-ic-sm"><use href="#ic-book"/></svg>导出 BibTeX</button>
               <button class="btn btn-ghost" id="btnObsExportRis" title="导出本项目标准 RIS 书目文件，可直接导入 Zotero / EndNote"><svg class="ui-ic ui-ic-sm"><use href="#ic-book"/></svg>导出 RIS</button>
@@ -743,6 +770,22 @@
           <select id="batchMineruChannelSelect" class="select-sm" title="选择使用本地/局域网 MinerU 或云端 MinerU API"></select>
           <select id="batchMineruModelSelect" class="select-sm" title="选择解析档位或模型版本"></select>
         </div>
+        <div class="mineru-channel-bar hidden" id="paddleChannelWrap">
+          <span class="mineru-channel-label">飞桨渠道</span>
+          <select id="batchPaddleChannelSelect" class="select-sm" title="选择使用本地/局域网飞桨服务或云端 AI Studio API"></select>
+          <select id="batchPaddleModelSelect" class="select-sm" title="选择飞桨解析模型"></select>
+        </div>
+        <div class="batch-resume-bar hidden" id="batchResumeBanner">
+          <span id="batchResumeText">检测到上次中断的批处理进度</span>
+          <div class="btn-row" style="gap:6px;">
+            <button type="button" class="btn btn-soft btn-xs" id="btnBatchResume">继续上次进度</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnBatchDiscard">放弃残留</button>
+          </div>
+        </div>
+        <label class="checkbox-row" id="batchTest10Wrap" style="margin-top:6px;margin-bottom:2px;">
+          <input type="checkbox" id="batchTestFirst10" />
+          <span>先测试前 10 页（确认识别与译文效果满意后，再取消勾选跑全卷）</span>
+        </label>
         <label class="checkbox-row" id="batchAutoTransWrap" style="margin-top:8px;margin-bottom:2px;">
           <input type="checkbox" id="batchAutoTranslateAfterClean" />
           <span>提取/识别原文后，自动按防限流间隔逐页精译（不勾选则仅存原文，之后「看哪页译哪页」）</span>
@@ -771,6 +814,7 @@
       <div class="btn-row" style="margin-top:14px;justify-content:space-between;flex-wrap:wrap;">
         <button class="btn btn-ghost hidden" id="btnMinimizeBatch" title="收起窗口到后台继续跑，可自由阅读其他文献"><svg class="ui-ic ui-ic-sm"><use href="#ic-minimize"/></svg>后台运行（去读其他文献）</button>
         <div class="btn-row" style="margin-left:auto;">
+          <button class="btn btn-soft hidden" id="btnRetryFailedBatch" title="仅重新处理本次队列中失败的页面">重试失败页</button>
           <button class="btn btn-ai-primary" id="btnStartBatch"><svg class="ui-ic ui-ic-sm"><use href="#ic-play"/></svg>开始批量处理</button>
           <button class="btn btn-soft hidden" id="btnPauseBatch">暂停</button>
           <button class="btn btn-danger-ghost hidden" id="btnStopBatch">终止队列</button>
@@ -983,7 +1027,7 @@
         <img class="about-logo" id="aboutLogoImg" src="/api/brand-logo?v=3.2.2" alt="Logo" />
         <div class="about-title" id="aboutBrandTitle">史师傅厨房 · DocuLab</div>
         <div class="about-sub" id="aboutBrandSub">AI 史料研读工作台</div>
-        <span class="about-ver-pill" id="aboutVersionText">Version 3.5.3</span>
+        <span class="about-ver-pill" id="aboutVersionText">Version 3.6.0</span>
       </div>
       <div class="about-meta-card">
         <div class="about-meta-row" id="aboutDeveloperText">Developed by Devin Shi, with assistance of AI</div>
@@ -1023,6 +1067,6 @@
   <div class="ctx-menu hidden" id="modelCtxMenu"></div>
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/app.js?v=3.5.3"></script>
+  <script src="/app.js?v=3.6.0"></script>
 </body>
 </html>

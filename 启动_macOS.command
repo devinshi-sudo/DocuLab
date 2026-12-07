@@ -1,7 +1,7 @@
 #!/bin/bash
 cd "$(dirname "$0")"
 echo "=================================================="
-echo "  正在启动 DocuLab（史师傅厨房）v3.5.3 (macOS)"
+echo "  正在启动 DocuLab（史师傅厨房）v3.6.0 (macOS)"
 echo "  使用期间请将本终端最小化，勿直接关闭窗口。"
 echo "=================================================="
 if command -v python3 >/dev/null 2>&1; then

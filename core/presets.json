@@ -114,6 +114,21 @@
       "is_custom": false,
       "models": [
         {
+          "id": "qwen3.5-ocr",
+          "name": "Qwen3.5-OCR (最新文档/手写专用识别)",
+          "vision": true
+        },
+        {
+          "id": "qwen-vl-ocr",
+          "name": "Qwen-VL-OCR (30+语种高精度文字识别)",
+          "vision": true
+        },
+        {
+          "id": "qwen3-vl-flash",
+          "name": "Qwen3-VL-Flash (高速多模态视觉)",
+          "vision": true
+        },
+        {
           "id": "qwen-vl-max-latest",
           "name": "Qwen-VL-Max",
           "vision": true
@@ -144,6 +159,11 @@
       "is_custom": false,
       "models": [
         {
+          "id": "deepseek-ai/deepseek-vl2",
+          "name": "DeepSeek-VL2 (文档视觉识别)",
+          "vision": true
+        },
+        {
           "id": "Qwen/Qwen2.5-VL-72B-Instruct",
           "name": "Qwen2.5-VL-72B",
           "vision": true
@@ -168,6 +188,16 @@
       "enabled": false,
       "is_custom": false,
       "models": [
+        {
+          "id": "anthropic/claude-sonnet-4.5",
+          "name": "Claude Sonnet 4.5 (古文书精读推荐)",
+          "vision": true
+        },
+        {
+          "id": "openai/gpt-4.1",
+          "name": "GPT-4.1 (视觉与多语种)",
+          "vision": true
+        },
         {
           "id": "anthropic/claude-sonnet-4",
           "name": "Claude Sonnet 4",
@@ -199,6 +229,16 @@
       "is_custom": false,
       "models": [
         {
+          "id": "glm-4.6v",
+          "name": "GLM-4.6V (长文档/多模态旗舰)",
+          "vision": true
+        },
+        {
+          "id": "glm-4.6v-flash",
+          "name": "GLM-4.6V-Flash (免费轻量视觉)",
+          "vision": true
+        },
+        {
           "id": "glm-4v-plus",
           "name": "GLM-4V-Plus",
           "vision": true
@@ -219,6 +259,11 @@
       "is_custom": false,
       "models": [
         {
+          "id": "doubao-seed-1-6-vision-250815",
+          "name": "Doubao-Seed-1.6-Vision (多模态视觉)",
+          "vision": true
+        },
+        {
           "id": "doubao-1-5-vision-pro-32k-250115",
           "name": "Doubao 1.5 Vision Pro",
           "vision": true
@@ -227,6 +272,26 @@
           "id": "doubao-1-5-pro-32k-250115",
           "name": "Doubao 1.5 Pro",
           "vision": false
+        }
+      ]
+    },
+    {
+      "id": "stepfun",
+      "name": "阶跃星辰 (StepFun)",
+      "api_type": "openai",
+      "base_url": "https://api.stepfun.ai/v1",
+      "api_key": "",
+      "enabled": true,
+      "models": [
+        {
+          "id": "step-5",
+          "name": "Step-5 (多模态旗舰 · 1M上下文)",
+          "vision": true
+        },
+        {
+          "id": "step-3.7-flash",
+          "name": "Step-3.7-Flash (高速原生多模态)",
+          "vision": true
         }
       ]
     },
@@ -266,6 +331,31 @@
         {
           "id": "PP-OCRv5",
           "name": "PP-OCRv5",
+          "vision": true
+        }
+      ]
+    },
+    {
+      "id": "paddleocr_local",
+      "name": "飞桨 PaddleOCR 本地 / 局域网",
+      "api_type": "paddleocr",
+      "base_url": "http://localhost:8080/layout-parsing",
+      "api_key": "",
+      "enabled": false,
+      "models": [
+        {
+          "id": "PaddleOCR-VL",
+          "name": "PaddleOCR-VL (本地版面与文档解析)",
+          "vision": true
+        },
+        {
+          "id": "PP-StructureV3",
+          "name": "PP-StructureV3 (本地版面结构解析)",
+          "vision": true
+        },
+        {
+          "id": "PP-OCRv5",
+          "name": "PP-OCRv5 (本地通用高速识别)",
           "vision": true
         }
       ]
