@@ -361,21 +361,21 @@
   <main class="container">
     <!-- Hero -->
     <section class="hero">
-      <div class="hero-badge">Version 3.6.0 · GNU AGPL-3.0 开源 · macOS &amp; Windows</div>
-      <h1>把古籍、档案与 AI 精读<br />收进一个本地便携文件夹</h1>
+      <div class="hero-badge">Version 3.7.0 · GNU AGPL-3.0 开源 · macOS &amp; Windows 原生安装包</div>
+      <h1>把古籍、档案与 AI 精读<br />装进开箱即用的本地工作台</h1>
       <p class="hero-lead">
         DocuLab（史师傅厨房）是面向历史学与人文社科研究者的本地优先 AI 文献研读工作台。
         无需配置复杂环境，打通「原件对照精读 → 课题术语记忆 → Obsidian 知识同步」完整学术动线。
       </p>
       <div class="hero-actions">
-        <a class="btn btn-primary" id="btnDownloadRelease" href="#" target="_blank" rel="noopener">下载便携版 v3.6.0</a>
-        <a class="btn btn-soft" id="btnReadManual" href="./DocuLab_史师傅厨房_安装与使用说明书_v3.6.0.pdf" target="_blank" rel="noopener">阅读新手图文说明书 (PDF)</a>
+        <a class="btn btn-primary" id="btnDownloadRelease" href="#" target="_blank" rel="noopener">下载安装包 v3.7.0（Mac / Win）</a>
+        <a class="btn btn-soft" id="btnReadManual" href="./DocuLab_史师傅厨房_安装与使用说明书_v3.7.0.pdf" target="_blank" rel="noopener">阅读新手图文说明书 (PDF)</a>
         <a class="btn btn-ghost" id="btnViewRepo" href="#" target="_blank" rel="noopener">GitHub 源码 ↗</a>
       </div>
       <div class="hero-facts">
-        <span><i></i>零第三方依赖 · 仅需 Python 3.8+</span>
-        <span><i></i>数据 100% 留在本地 SQLite</span>
-        <span><i></i>自由接入主流大模型、MinerU 与 Ollama</span>
+        <span><i></i>原生 .dmg / Setup.exe · 免装 Python 开箱即用</span>
+        <span><i></i>程序与数据彻底分离 · 独立 DocuLab_Data 防丢保护</span>
+        <span><i></i>自由接入主流大模型、MinerU、飞桨与 Ollama</span>
       </div>
     </section>
 
@@ -438,25 +438,30 @@
       <div class="section-head">
         <div class="section-eyebrow">Quick Start</div>
         <h2 class="section-title">三步开始使用，无需敲命令</h2>
-        <p class="section-sub">整个文件夹就是完整软件，拷贝到 U 盘即可在 Mac 与 Windows 间自由迁移。</p>
+        <p class="section-sub">推荐直接下载原生安装包（免装 Python，自带朱红圆印桌面图标）；同时也保留轻量便携版（.zip），两者完全共用同一份独立数据目录。</p>
       </div>
       <div class="grid-2">
         <div class="card">
-          <h3>macOS 启动步骤</h3>
+          <h3>macOS 安装与升级（.dmg）</h3>
           <ol class="step-list">
-            <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载并解压 <code>DocuLab-v3.6.0-完整便携版-Mac-Win.zip</code>。</span></li>
-            <li><span class="step-idx">2</span><span>双击文件夹内的 <code>启动_macOS.command</code>（首次提示安全限制时右键选「打开」）。</span></li>
-            <li><span class="step-idx">3</span><span>浏览器自动打开工作台，在左侧「模型设置」填入任意 API Key 测试通过即可开始。</span></li>
+            <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载对应芯片的安装包（M 系列选 <code>AppleSilicon.dmg</code>，老款选 <code>Intel.dmg</code>），双击后将 <code>史师傅厨房.app</code> 拖入「应用程序」。</span></li>
+            <li><span class="step-idx">2</span><span>首次打开若系统提示无法验证开发者，在应用图标上<strong>右键 → 打开</strong>确认一次即可（访问「文稿」时点「允许」）。</span></li>
+            <li><span class="step-idx">3</span><span><strong>老用户与日常升级</strong>：从 v3.6.0 升级时，首次启动按弹窗向导一键导入旧版目录（原目录不删除）；今后升级只需下载新版 <code>.dmg</code> 拖入替换，个人数据存放在 <code>文稿/DocuLab_Data</code> 毫发无损。</span></li>
           </ol>
         </div>
         <div class="card">
-          <h3>Windows 启动步骤</h3>
+          <h3>Windows 安装与升级（Setup.exe）</h3>
           <ol class="step-list">
-            <li><span class="step-idx">1</span><span>确认电脑已安装 Python 3.8+（安装时勾选 Add Python to PATH），解压便携包。</span></li>
-            <li><span class="step-idx">2</span><span>双击 <code>启动_Windows.bat</code>（或双击 <code>静默启动_Windows.vbs</code> 无黑框启动）。</span></li>
-            <li><span class="step-idx">3</span><span>如局域网部署了 MinerU 或本机运行 Ollama，系统会自动强制绕过代理直连，无需额外配置。</span></li>
+            <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载 <code>DocuLab-v3.7.0-Windows-Setup.exe</code>，双击一路「下一步」完成安装（SmartScreen 蓝屏提示点「更多信息 → 仍要运行」）。</span></li>
+            <li><span class="step-idx">2</span><span>自动创建桌面与开始菜单图标，双击无黑框静默启动并打开工作台，在左侧「平台设置」填入任意 API Key 测通即可使用。</span></li>
+            <li><span class="step-idx">3</span><span><strong>老用户与日常升级</strong>：首次启动支持一键导入旧版 3.6.0 数据；今后升级直接运行新版 <code>Setup.exe</code> 覆盖安装，个人数据存放在 <code>文档/DocuLab_Data</code> 绝不受影响。</span></li>
           </ol>
         </div>
+      </div>
+      <div class="notice-box" style="margin-top:18px;padding:16px 20px;">
+        <p style="font-size:13.5px;color:var(--text-sub);">
+          <strong>轻量便携源码版（.zip）说明：</strong>若您习惯免安装或需要在 U 盘间拷贝运行（仅 ~1.5 MB，需本机 Python 3.8+），仍可在 Releases 下载 <code>DocuLab-v3.7.0-完整便携版-Mac-Win.zip</code>。便携版用户在「平台设置 → 常规与升级」中可直接使用「导入升级包 (.zip)」一键热更新。
+        </p>
       </div>
     </section>
 
@@ -473,7 +478,7 @@
         <div>
           <h4 style="font-size:13.5px;color:var(--text-main);margin-bottom:6px;">如何致谢 / 引用本工具</h4>
           <div class="cite-box">
-            <span id="citationText">Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.6.0, 2026.</span>
+            <span id="citationText">Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.7.0, 2026.</span>
             <button type="button" class="btn-copy" id="btnCopyCite">复制引用</button>
           </div>
         </div>
@@ -507,7 +512,7 @@
       if (repoUrl) {
         dlBtn.href = `${repoUrl}/releases/latest`;
         repoBtn.href = repoUrl;
-        citeEl.textContent = `Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.6.0, 2026. Available at: ${repoUrl}`;
+        citeEl.textContent = `Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.7.0, 2026. Available at: ${repoUrl}`;
       } else {
         dlBtn.href = "#quickstart";
         dlBtn.removeAttribute("target");
