@@ -11,7 +11,7 @@ fi
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-APP_VER="$(python3 -c 'import re, pathlib; t=pathlib.Path("core/server.py").read_text(encoding="utf-8"); m=re.search(r"APP_VERSION\s*=\s*['"]([^'"]+)['"]", t); print(m.group(1) if m else "3.7.0")')"
+APP_VER="$(python3 -c 'import re, pathlib; t=pathlib.Path("core/server.py").read_text(encoding="utf-8"); m=re.search(r"APP_VERSION\s*=\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]", t); print(m.group(1) if m else "3.7.0")')"
 echo "=== Building DocuLab v${APP_VER} macOS (${ARCH_LABEL}) ==="
 
 python3 -m PyInstaller --clean --noconfirm build/doculab.spec
@@ -49,11 +49,13 @@ TXT
 
 OUT_DMG="dist/DocuLab-v${APP_VER}-macOS-${ARCH_LABEL}.dmg"
 rm -f "$OUT_DMG"
-hdiutil create \
-  -volname "史师傅厨房 DocuLab v${APP_VER}" \
-  -srcfolder "$STAGE_DIR" \
-  -ov -format UDZO \
-  "$OUT_DMG"
+for attempt in 1 2 3; do
+  if hdiutil create -volname "史师傅厨房 DocuLab v${APP_VER}" -srcfolder "$STAGE_DIR" -ov -format UDZO "$OUT_DMG"; then
+    break
+  fi
+  sleep 5
+done
+test -f "$OUT_DMG"
 
 rm -rf "$STAGE_DIR"
 echo "=== Built DMG: $OUT_DMG ==="
