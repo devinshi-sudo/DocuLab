@@ -1,0 +1,142 @@
+name: Build & Release DocuLab Installers
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v3.7.0)'
+        required: true
+        default: 'v3.7.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-arm64:
+    name: macOS Apple Silicon (.dmg)
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PyInstaller
+        run: python3 -m pip install --upgrade pip pyinstaller
+      - name: Build macOS Apple Silicon DMG
+        run: bash build/build_macos_dmg.sh AppleSilicon
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-dmg
+          path: dist/DocuLab-*-macOS-AppleSilicon.dmg
+
+  build-macos-intel:
+    name: macOS Intel (.dmg)
+    runs-on: macos-15-intel
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PyInstaller
+        run: python3 -m pip install --upgrade pip pyinstaller
+      - name: Build macOS Intel DMG
+        run: bash build/build_macos_dmg.sh Intel
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-intel-dmg
+          path: dist/DocuLab-*-macOS-Intel.dmg
+
+  build-windows:
+    name: Windows Installer (Setup.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+      - name: Build Windows binary with PyInstaller
+        run: python -m PyInstaller --clean --noconfirm build/doculab.spec
+      - name: Compile Windows Setup.exe with Inno Setup
+        shell: pwsh
+        run: |
+          $srv = Get-Content -Raw -Encoding UTF8 core/server.py
+          $ver = if ($srv -match 'APP_VERSION\s*=\s*["'']([^"'']+)["'']') { $Matches[1] } else { '3.7.0' }
+          iscc "/DMyAppVersion=$ver" build/installer_windows.iss
+      - name: Upload Setup.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup-exe
+          path: dist/DocuLab-*-Windows-Setup.exe
+
+  build-portable:
+    name: Portable Source Archive (.zip)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Package clean portable ZIP
+        run: |
+          python3 - <<'PY'
+          import re, zipfile
+          from pathlib import Path
+
+          root = Path(".")
+          srv = (root / "core/server.py").read_text(encoding="utf-8")
+          m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', srv)
+          ver = m.group(1) if m else "3.7.0"
+          out_dir = root / "dist"
+          out_dir.mkdir(exist_ok=True)
+          out_zip = out_dir / f"DocuLab-v{ver}-完整便携版-Mac-Win.zip"
+          skip_top = {".git", ".github", "build", "dist", "data", "__pycache__"}
+          with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+              for p in sorted(root.rglob("*")):
+                  if p.is_dir():
+                      continue
+                  rel = p.relative_to(root)
+                  if rel.parts[0] in skip_top or "__pycache__" in rel.parts or p.name == ".DS_Store":
+                      continue
+                  zf.write(p, f"DocuLab/{rel.as_posix()}")
+          print(f"Created {out_zip}")
+          PY
+      - name: Upload Portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-zip
+          path: dist/DocuLab-*.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos-arm64, build-macos-intel, build-windows, build-portable]
+    if: always() && (needs.build-macos-arm64.result == 'success' || needs.build-windows.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: List release assets
+        run: ls -lh release-assets
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: "DocuLab（史师傅厨房）${{ inputs.release_tag || github.ref_name }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: release-assets/*

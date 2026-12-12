@@ -42,7 +42,8 @@ async function api(path, options = {}) {
       headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
     });
-  } catch (_) {
+  } catch (err) {
+    if (err && err.name === "AbortError") throw err;
     setServiceUI(false);
     throw new Error("无法连接本地服务，请双击「启动_macOS.command」或「启动_Windows.bat」重新启动后刷新页面。");
   }
@@ -51,13 +52,123 @@ async function api(path, options = {}) {
   return data;
 }
 
-function toast(msg, type = "info") {
+function toast(msg, type = "info", durationMs = null) {
+  const container = $("#toastContainer");
+  if (!container) return;
   const el = document.createElement("div");
   el.className = `toast ${type}`;
-  el.textContent = msg;
-  $("#toastContainer").appendChild(el);
-  setTimeout(() => el.remove(), 3800);
+  el.setAttribute("role", type === "error" ? "alert" : "status");
+
+  const dot = document.createElement("span");
+  dot.className = "toast-dot";
+  const text = document.createElement("span");
+  text.className = "toast-msg";
+  text.textContent = String(msg || "");
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "toast-close";
+  closeBtn.title = "关闭通知";
+  closeBtn.setAttribute("aria-label", "关闭通知");
+  closeBtn.textContent = "×";
+
+  el.appendChild(dot);
+  el.appendChild(text);
+  el.appendChild(closeBtn);
+  container.appendChild(el);
+
+  const defaultMs = type === "error" ? 10000 : 4200;
+  const ttl = typeof durationMs === "number" ? durationMs : defaultMs;
+  let timer = null;
+  let closed = false;
+
+  const dismiss = () => {
+    if (closed) return;
+    closed = true;
+    if (timer) clearTimeout(timer);
+    el.classList.add("toast-leaving");
+    setTimeout(() => el.remove(), 220);
+  };
+  const arm = (ms) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(dismiss, ms);
+  };
+
+  closeBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    dismiss();
+  });
+  el.addEventListener("mouseenter", () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  });
+  el.addEventListener("mouseleave", () => {
+    if (!closed) arm(2500);
+  });
+
+  arm(ttl);
 }
+
+const _aiTaskStack = [];
+let _aiTaskSeq = 0;
+
+function renderAiTaskCapsule() {
+  const cap = $("#aiTaskCapsule");
+  if (!cap) return;
+  if (!_aiTaskStack.length) {
+    cap.classList.add("hidden");
+    document.body.classList.remove("has-ai-task");
+    return;
+  }
+  const top = _aiTaskStack[_aiTaskStack.length - 1];
+  const textEl = $("#aiTaskCapsuleText");
+  const badgeEl = $("#aiTaskCapsuleBadge");
+  if (textEl) textEl.textContent = top.label;
+  if (badgeEl) {
+    if (_aiTaskStack.length > 1) {
+      badgeEl.textContent = `共 ${_aiTaskStack.length} 项`;
+      badgeEl.classList.remove("hidden");
+    } else {
+      badgeEl.classList.add("hidden");
+    }
+  }
+  cap.dataset.docId = top.docId || "";
+  cap.classList.remove("hidden");
+  document.body.classList.add("has-ai-task");
+}
+
+function beginAiTask(label, docId = null, isPrefetch = false) {
+  const id = ++_aiTaskSeq;
+  _aiTaskStack.push({ id, label: label || "正在处理...", docId: docId || null, isPrefetch: Boolean(isPrefetch) });
+  renderAiTaskCapsule();
+  return id;
+}
+
+function endAiTask(id) {
+  const idx = _aiTaskStack.findIndex((t) => t.id === id);
+  let wasPrefetch = false;
+  if (idx >= 0) {
+    wasPrefetch = Boolean(_aiTaskStack[idx].isPrefetch);
+    _aiTaskStack.splice(idx, 1);
+  }
+  renderAiTaskCapsule();
+  if (!wasPrefetch && _aiTaskStack.length === 0 && typeof scheduleSilentNextPagePrefetch === "function") {
+    scheduleSilentNextPagePrefetch(1500);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const cap = $("#aiTaskCapsule");
+  if (cap) {
+    cap.addEventListener("click", () => {
+      const targetId = cap.dataset.docId;
+      if (targetId && String(state.currentDocId) !== String(targetId)) {
+        if (typeof selectDocument === "function") selectDocument(Number(targetId) || targetId);
+      }
+    });
+  }
+});
 
 function showLoading(text = "正在处理...") {
   $("#loadingText").textContent = text;
@@ -99,17 +210,81 @@ function applyTheme(theme) {
   try { localStorage.setItem("ss_ui_theme", valid); } catch (_) {}
 }
 
-function saveLastSession() {
+let _restoringSession = false;
+let _lastSessionSaveTimer = null;
+let _lastSessionServerKey = "";
+
+function buildLastSessionPayload() {
+  if (!state.currentProjectId) return null;
+  return {
+    projectId: state.currentProjectId,
+    docId: state.currentDocId || null,
+    segIndex: typeof state.activeSegIndex === "number" ? state.activeSegIndex : 0,
+    pdfPage: state.viewer.isPdf ? (state.viewer.pdfPage || 1) : 1,
+    ts: Date.now(),
+  };
+}
+
+function flushLastSessionToServer(payload, useKeepalive = false) {
+  if (!payload || !payload.projectId) return;
+  const key = `${payload.projectId}|${payload.docId || ""}|${payload.segIndex}|${payload.pdfPage}`;
+  if (!useKeepalive && key === _lastSessionServerKey) return;
+  _lastSessionServerKey = key;
   try {
-    if (!state.currentProjectId) return;
-    localStorage.setItem("ss_last_session", JSON.stringify({
-      projectId: state.currentProjectId,
-      docId: state.currentDocId || null,
-      segIndex: state.activeSegIndex || 0,
-      pdfPage: state.viewer.isPdf ? (state.viewer.pdfPage || 1) : 1,
-      ts: Date.now(),
-    }));
+    const serialized = JSON.stringify(payload);
+    if (state.settings) state.settings.last_session = serialized;
+    fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ last_session: serialized }),
+      keepalive: Boolean(useKeepalive),
+    }).catch(() => {});
   } catch (_) {}
+}
+
+function saveLastSession(immediate = false) {
+  if (_restoringSession) return;
+  try {
+    const payload = buildLastSessionPayload();
+    if (!payload) return;
+    const serialized = JSON.stringify(payload);
+    localStorage.setItem("ss_last_session", serialized);
+    if (state.settings) state.settings.last_session = serialized;
+    if (immediate) {
+      if (_lastSessionSaveTimer) {
+        clearTimeout(_lastSessionSaveTimer);
+        _lastSessionSaveTimer = null;
+      }
+      flushLastSessionToServer(payload, true);
+    } else {
+      if (_lastSessionSaveTimer) clearTimeout(_lastSessionSaveTimer);
+      _lastSessionSaveTimer = setTimeout(() => {
+        _lastSessionSaveTimer = null;
+        flushLastSessionToServer(payload, false);
+      }, 450);
+    }
+  } catch (_) {}
+}
+
+function pickBestLastSession() {
+  let localSess = null;
+  let serverSess = null;
+  try {
+    localSess = JSON.parse(localStorage.getItem("ss_last_session") || "null");
+  } catch (_) {}
+  try {
+    if (state.settings && state.settings.last_session) {
+      serverSess = typeof state.settings.last_session === "string"
+        ? JSON.parse(state.settings.last_session)
+        : state.settings.last_session;
+    }
+  } catch (_) {}
+  const validLocal = localSess && localSess.projectId ? localSess : null;
+  const validServer = serverSess && serverSess.projectId ? serverSess : null;
+  if (validLocal && validServer) {
+    return (Number(validServer.ts) || 0) >= (Number(validLocal.ts) || 0) ? validServer : validLocal;
+  }
+  return validServer || validLocal || null;
 }
 
 async function initApp() {
@@ -141,28 +316,42 @@ async function initApp() {
     return;
   }
   if (state.settings.ui_theme) applyTheme(state.settings.ui_theme);
-  let lastSess = null;
-  try {
-    lastSess = JSON.parse(localStorage.getItem("ss_last_session") || "null");
-  } catch (_) {}
+  const lastSess = pickBestLastSession();
   if (state.projects.length) {
     const matchedProj = lastSess && state.projects.find((p) => p.id === lastSess.projectId);
     state.currentProjectId = matchedProj ? matchedProj.id : state.projects[0].id;
     state.selectedProjectEditId = state.currentProjectId;
   }
   renderProjectSelect();
-  if (lastSess && lastSess.projectId === state.currentProjectId && lastSess.docId) {
-    await loadDocuments(lastSess.docId, {
-      targetSegIndex: typeof lastSess.segIndex === "number" ? lastSess.segIndex : undefined,
-      targetPdfPage: lastSess.pdfPage || 1,
-    });
-  } else {
-    await loadDocuments();
+  let restoredDoc = false;
+  let restoredPdfPage = 1;
+  _restoringSession = true;
+  try {
+    if (lastSess && lastSess.projectId === state.currentProjectId && lastSess.docId) {
+      restoredPdfPage = Math.max(1, Number(lastSess.pdfPage) || 1);
+      await loadDocuments(lastSess.docId, {
+        targetSegIndex: typeof lastSess.segIndex === "number" ? lastSess.segIndex : undefined,
+        targetPdfPage: restoredPdfPage,
+      });
+      restoredDoc = Boolean(state.currentDoc && state.currentDoc.id === lastSess.docId);
+    } else {
+      await loadDocuments();
+    }
+  } finally {
+    _restoringSession = false;
+  }
+  if (restoredDoc && state.currentDoc) {
+    saveLastSession(false);
+    const rawTitle = (state.currentDoc.title || state.currentDoc.filename || "未命名文献").trim();
+    const shortTitle = rawTitle.length > 24 ? `${rawTitle.slice(0, 24)}…` : rawTitle;
+    const pageHint = state.viewer.isPdf && restoredPdfPage > 1 ? ` · 第 ${restoredPdfPage} 页` : "";
+    toast(`已回到上次阅读位置：《${shortTitle}》${pageHint}`, "info", 3200);
   }
   updateSidebarModelStatus();
   populateObsidianConfig();
   populateNetworkConfig();
   applyAppBranding();
+  if (typeof loadStorageInfo === "function") loadStorageInfo();
 
   // Periodic health check
   setInterval(async () => {
@@ -209,6 +398,7 @@ async function loadDocuments(preferredDocId = null, selectOpts = {}) {
     state.currentDocId = null;
     state.currentDoc = null;
     renderCurrentDocument();
+    saveLastSession();
   }
 }
 
@@ -327,17 +517,39 @@ function updateSidebarModelStatus() {
 }
 
 // ---------------- Image Optimization for High-Accuracy OCR ----------------
-async function captureOptimizedImageForOcr() {
+function getOcrImageCompressionParams(docTypeOverride = null) {
+  const dt = String(
+    docTypeOverride ||
+    ($("#docTypeSelect") && $("#docTypeSelect").value) ||
+    (state.currentDoc && state.currentDoc.doc_type) ||
+    "handwritten"
+  ).trim();
+  // v3.6.5: 印刷体/古籍名录采用 1600px / 0.85 轻量高清压缩，体积减半、提速显著且不损识别精度；
+  // 手写体、混排与历史图像保留 2200px / 0.92 全高清分辨率，完整保留细小眉批、花押与连笔字迹。
+  if (dt === "print") {
+    return { maxDim: 1600, quality: 0.85, pdfScale: 1.55 };
+  }
+  return { maxDim: 2200, quality: 0.92, pdfScale: 1.9 };
+}
+
+async function captureOptimizedImageForOcr(docTypeOverride = null) {
+  const { maxDim, quality } = getOcrImageCompressionParams(docTypeOverride);
   if (state.viewer.isPdf) {
     const canvas = await ensureActivePdfCanvas();
     if (!canvas || !canvas.width) return null;
-    return { b64: canvas.toDataURL("image/jpeg", 0.92).split(",")[1], mime: "image/jpeg" };
+    if (Math.max(canvas.width, canvas.height) > maxDim) {
+      const ratio = maxDim / Math.max(canvas.width, canvas.height);
+      const out = document.createElement("canvas");
+      out.width = Math.round(canvas.width * ratio);
+      out.height = Math.round(canvas.height * ratio);
+      out.getContext("2d").drawImage(canvas, 0, 0, out.width, out.height);
+      return { b64: out.toDataURL("image/jpeg", quality).split(",")[1], mime: "image/jpeg" };
+    }
+    return { b64: canvas.toDataURL("image/jpeg", quality).split(",")[1], mime: "image/jpeg" };
   }
   const img = $("#docImage");
   if (!img || img.classList.contains("hidden") || !img.naturalWidth) return null;
 
-  // Resize oversized scans (max 2200px) & optionally apply contrast enhancement for faded manuscripts
-  const maxDim = 2200;
   let w = img.naturalWidth;
   let h = img.naturalHeight;
   if (Math.max(w, h) > maxDim) {
@@ -353,7 +565,7 @@ async function captureOptimizedImageForOcr() {
     ctx.filter = "contrast(1.45) brightness(1.05) grayscale(0.4)";
   }
   ctx.drawImage(img, 0, 0, w, h);
-  return { b64: canvas.toDataURL("image/jpeg", 0.92).split(",")[1], mime: "image/jpeg" };
+  return { b64: canvas.toDataURL("image/jpeg", quality).split(",")[1], mime: "image/jpeg" };
 }
 
 // ---------------- Workbench Rendering ----------------
@@ -501,6 +713,7 @@ async function selectDocument(docId, opts = {}) {
   renderDocSelect();
   renderCurrentDocument(opts);
   saveLastSession();
+  if (typeof scheduleSilentNextPagePrefetch === "function") scheduleSilentNextPagePrefetch();
 }
 
 function renderCurrentDocument(opts = {}) {
@@ -593,6 +806,7 @@ function syncRightPaneToPdfPage(pageNum) {
     state.activeSegIndex = -1;
     renderSegments();
   }
+  if (typeof scheduleSilentNextPagePrefetch === "function") scheduleSilentNextPagePrefetch();
 }
 
 async function jumpToPdfPageAndSync(nextPage) {
@@ -704,17 +918,18 @@ function highlightCurrentScrollPage(pageNum) {
   }
 }
 
-function scrollToPdfPage(pageNum, behavior = "smooth") {
+function scrollToPdfPage(pageNum, behavior = "smooth", opts = {}) {
   const entry = state.viewer.pdfScrollPages.get(pageNum);
   const dz = $("#dropZone");
   if (!entry || !dz) return;
-  state.viewer.pdfProgrammaticScrollUntil = Date.now() + 700;
+  const guardMs = Number(opts.guardMs) || 700;
+  state.viewer.pdfProgrammaticScrollUntil = Math.max(state.viewer.pdfProgrammaticScrollUntil || 0, Date.now() + guardMs);
   const topOffset = Math.max(0, entry.wrap.offsetTop - 10);
   dz.scrollTo({ top: topOffset, behavior });
   state.viewer.pdfPage = pageNum;
   highlightCurrentScrollPage(pageNum);
   updateViewerPageControls();
-  saveLastSession();
+  if (!opts.silent) saveLastSession();
   ensurePdfScrollPageRendered(pageNum);
   if (pageNum > 1) ensurePdfScrollPageRendered(pageNum - 1);
   if (pageNum < state.viewer.pdfTotal) ensurePdfScrollPageRendered(pageNum + 1);
@@ -770,7 +985,28 @@ async function buildPdfScrollStack(pdfDoc, initialPage = 1) {
   for (const entry of state.viewer.pdfScrollPages.values()) observer.observe(entry.wrap);
 
   applyViewerTransform();
-  scrollToPdfPage(initialPage, "auto");
+  state.viewer.userManualScrolled = false;
+  const myLoadToken = state.viewer.loadToken;
+  const guardMs = initialPage > 1 ? 1500 : 800;
+  scrollToPdfPage(initialPage, "auto", { silent: true, guardMs });
+  if (initialPage > 1) {
+    const realign = () => {
+      if (state.viewer.loadToken !== myLoadToken || state.viewer.userManualScrolled) return;
+      if (!isPdfContinuousActive()) return;
+      const entry = state.viewer.pdfScrollPages.get(initialPage);
+      if (!entry) return;
+      const targetTop = Math.max(0, entry.wrap.offsetTop - 10);
+      if (Math.abs(dz.scrollTop - targetTop) > 12) {
+        state.viewer.pdfProgrammaticScrollUntil = Math.max(state.viewer.pdfProgrammaticScrollUntil || 0, Date.now() + 800);
+        dz.scrollTo({ top: targetTop, behavior: "auto" });
+      }
+      state.viewer.pdfPage = initialPage;
+      highlightCurrentScrollPage(initialPage);
+      updateViewerPageControls();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(realign));
+    setTimeout(realign, 220);
+  }
 }
 
 function showEmptyViewer() {
@@ -810,10 +1046,15 @@ async function openPdfDocumentSafe(url) {
   if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.js";
   }
+  const rangeOpts = { url, rangeChunkSize: 1048576, disableAutoFetch: true, disableStream: false };
   try {
-    return await window.pdfjsLib.getDocument({ url }).promise;
+    return await window.pdfjsLib.getDocument(rangeOpts).promise;
   } catch (_) {
-    return await window.pdfjsLib.getDocument({ url, disableWorker: true }).promise;
+    try {
+      return await window.pdfjsLib.getDocument({ ...rangeOpts, disableWorker: true }).promise;
+    } catch (__) {
+      return await window.pdfjsLib.getDocument({ url, disableWorker: true }).promise;
+    }
   }
 }
 
@@ -1407,7 +1648,17 @@ async function saveCurrentDocument(silent = false) {
 }
 
 // ---------------- Upload & Batch Queue ----------------
-const batchCtrl = { running: false, paused: false, stopped: false, minimized: false, doneTarget: null };
+const batchCtrl = { running: false, paused: false, stopped: false, minimized: false, doneTarget: null, abortController: null };
+
+async function batchApi(path, options = {}) {
+  const ctrl = new AbortController();
+  batchCtrl.abortController = ctrl;
+  try {
+    return await api(path, { ...options, signal: ctrl.signal });
+  } finally {
+    if (batchCtrl.abortController === ctrl) batchCtrl.abortController = null;
+  }
+}
 
 function setBatchProgress(pct, statusText, miniText) {
   if (typeof pct === "number" && !isNaN(pct)) {
@@ -1436,13 +1687,17 @@ function reopenBatchModal() {
   $("#batchModal").classList.remove("hidden");
 }
 
-function showBatchDonePopup({ ok = true, title = "", message = "", projectId = null, docId = null }) {
+function showBatchDonePopup({ ok = true, title = "", message = "", projectId = null, docId = null, onOpen = null, openLabel = "" }) {
   const pop = $("#batchDonePopup");
   if (!pop) return;
-  batchCtrl.doneTarget = docId ? { projectId, docId } : null;
+  batchCtrl.doneTarget = (docId || onOpen) ? { projectId, docId, onOpen } : null;
   if ($("#batchDoneTitle")) $("#batchDoneTitle").textContent = title || (ok ? "✅ 批量处理已完成" : "⚠️ 批量处理中断");
   if ($("#batchDoneMsg")) $("#batchDoneMsg").textContent = message || "";
-  if ($("#btnBatchDoneOpen")) $("#btnBatchDoneOpen").classList.toggle("hidden", !docId);
+  const openBtn = $("#btnBatchDoneOpen");
+  if (openBtn) {
+    openBtn.textContent = openLabel || "立即打开查看";
+    openBtn.classList.toggle("hidden", !(docId || onOpen));
+  }
   pop.classList.remove("hidden");
 }
 
@@ -1460,28 +1715,185 @@ async function refreshAfterBatchSilently(batchProjectId, batchDocId) {
   } catch (_) {}
 }
 
+function normalizeRelPathForDedup(raw) {
+  return String(raw || "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
+function isPathSuffixDuplicate(newNorm, existNorm) {
+  if (!newNorm || !existNorm) return false;
+  if (newNorm === existNorm) return true;
+  // Require at least one folder segment ("/") on the shorter side so bare "001.jpg" across different folders never false-matches
+  if (existNorm.includes("/") && newNorm.endsWith("/" + existNorm)) return true;
+  if (newNorm.includes("/") && existNorm.endsWith("/" + newNorm)) return true;
+  return false;
+}
+
+async function computeBrowserFileSha256(file) {
+  if (!file || !window.crypto || !window.crypto.subtle || file.size > 200 * 1024 * 1024) return "";
+  try {
+    const buf = await file.arrayBuffer();
+    const digest = await window.crypto.subtle.digest("SHA-256", buf);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch (_) {
+    return "";
+  }
+}
+
+async function filterDuplicateFilesForCurrentProject(files) {
+  let existing = [];
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(state.currentProjectId)}/file-fingerprints`);
+    existing = Array.isArray(res.items) ? res.items : [];
+  } catch (_) {
+    existing = (state.documents || []).map((d) => ({ id: d.id, filename: d.filename || "", title: d.title || "", file_size: 0 }));
+  }
+  if (!existing.length) return { toUpload: files, skipped: [] };
+
+  const existNormList = existing.map((item) => ({
+    ...item,
+    norm: normalizeRelPathForDedup(item.filename),
+  }));
+  const bySize = new Map();
+  for (const item of existNormList) {
+    if (item.file_size > 0) {
+      if (!bySize.has(item.file_size)) bySize.set(item.file_size, []);
+      bySize.get(item.file_size).push(item);
+    }
+  }
+  const serverShaCache = new Map();
+  const toUpload = [];
+  const skipped = [];
+
+  for (const file of files) {
+    const relName = file.webkitRelativePath || file.name;
+    const newNorm = normalizeRelPathForDedup(relName);
+
+    // Layer 1: Exact path or mutual folder+file suffix match
+    let isDup = existNormList.some((ex) => isPathSuffixDuplicate(newNorm, ex.norm));
+
+    // Layer 2: Content fingerprint (file size + SHA-256) fallback for renamed folders or prior single-file imports
+    if (!isDup && file.size > 0 && bySize.has(file.size)) {
+      const candidates = bySize.get(file.size);
+      const localSha = await computeBrowserFileSha256(file);
+      if (localSha) {
+        for (const cand of candidates) {
+          let srvSha = serverShaCache.get(cand.id);
+          if (srvSha === undefined) {
+            try {
+              const r = await api(`/api/documents/${encodeURIComponent(cand.id)}/sha256`);
+              srvSha = r.sha256 || "";
+            } catch (_) {
+              srvSha = "";
+            }
+            serverShaCache.set(cand.id, srvSha);
+          }
+          if (srvSha && srvSha === localSha) {
+            isDup = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (isDup) skipped.push(file);
+    else toUpload.push(file);
+  }
+  return { toUpload, skipped };
+}
+
+async function readJpegExifOrientation(file) {
+  if (!file || !/\.jpe?g$/i.test(file.name || "") && file.type !== "image/jpeg") return 1;
+  try {
+    const slice = await file.slice(0, 65536).arrayBuffer();
+    const view = new DataView(slice);
+    if (view.byteLength < 12 || view.getUint16(0, false) !== 0xffd8) return 1;
+    let offset = 2;
+    while (offset + 4 < view.byteLength) {
+      const marker = view.getUint16(offset, false);
+      offset += 2;
+      if (marker === 0xffe1) {
+        if (offset + 8 > view.byteLength || view.getUint32(offset + 2, false) !== 0x45786966) return 1;
+        const tiffStart = offset + 8;
+        const little = view.getUint16(tiffStart, false) === 0x4949;
+        const ifdOffset = view.getUint32(tiffStart + 4, little);
+        const dirStart = tiffStart + ifdOffset;
+        if (dirStart + 2 > view.byteLength) return 1;
+        const entries = view.getUint16(dirStart, little);
+        for (let i = 0; i < entries; i++) {
+          const entryOff = dirStart + 2 + i * 12;
+          if (entryOff + 10 > view.byteLength) break;
+          if (view.getUint16(entryOff, little) === 0x0112) {
+            return view.getUint16(entryOff + 8, little) || 1;
+          }
+        }
+        return 1;
+      } else if ((marker & 0xff00) !== 0xff00) {
+        break;
+      } else {
+        const len = view.getUint16(offset, false);
+        if (len < 2) break;
+        offset += len;
+      }
+    }
+  } catch (_) {}
+  return 1;
+}
+
+async function normalizeImageExifIfNeeded(file) {
+  const orient = await readJpegExifOrientation(file);
+  if (!orient || orient <= 1) return file;
+  try {
+    const bmp = typeof createImageBitmap === "function" ? await createImageBitmap(file) : null;
+    if (!bmp) return file;
+    const c = document.createElement("canvas");
+    c.width = bmp.width;
+    c.height = bmp.height;
+    const ctx = c.getContext("2d");
+    ctx.drawImage(bmp, 0, 0);
+    if (typeof bmp.close === "function") bmp.close();
+    const blob = await new Promise((resolve) => c.toBlob(resolve, "image/jpeg", 0.94));
+    if (!blob) return file;
+    const fixed = new File([blob], file.name, { type: "image/jpeg", lastModified: file.lastModified });
+    if (file.webkitRelativePath) {
+      try { Object.defineProperty(fixed, "webkitRelativePath", { value: file.webkitRelativePath }); } catch (_) {}
+    }
+    return fixed;
+  } catch (_) {
+    return file;
+  }
+}
+
 async function uploadSingleFileSilent(file) {
-  const b64 = await new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => { const s = String(r.result || ""); resolve(s.includes(",") ? s.split(",")[1] : s); };
-    r.onerror = reject;
-    r.readAsDataURL(file);
-  });
   const relName = file.webkitRelativePath || file.name;
-  return api("/api/documents", {
-    method: "POST",
-    body: JSON.stringify({
-      project_id: state.currentProjectId,
-      title: file.name.replace(/\.[^.]+$/, ""),
-      filename: relName,
-      source_citation: relName,
-      mime_type: file.type || "application/octet-stream",
-      file_b64: b64,
-      doc_type: $("#docTypeSelect").value,
-      source_lang: $("#sourceLangSelect").value,
-      target_lang: $("#targetLangSelect").value,
-    }),
+  const uploadBlob = await normalizeImageExifIfNeeded(file);
+  const params = new URLSearchParams({
+    project_id: state.currentProjectId || "",
+    title: file.name.replace(/\.[^.]+$/, ""),
+    filename: relName,
+    source_citation: relName,
+    mime_type: file.type || "application/octet-stream",
+    doc_type: $("#docTypeSelect").value || "handwritten",
+    source_lang: $("#sourceLangSelect").value || "自动识别",
+    target_lang: $("#targetLangSelect").value || "简体中文",
   });
+  let res;
+  try {
+    res = await fetch(`/api/documents/upload-raw?${params.toString()}`, {
+      method: "POST",
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+      body: uploadBlob,
+    });
+  } catch (_) {
+    setServiceUI(false);
+    throw new Error("无法连接本地服务，请双击「启动_macOS.command」或「启动_Windows.bat」重新启动后刷新页面。");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `上传失败 (${res.status})`);
+  return data;
 }
 
 async function handleFilesUpload(fileList, isFolder = false) {
@@ -1490,28 +1902,49 @@ async function handleFilesUpload(fileList, isFolder = false) {
     .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true }));
   if (!valid.length) return toast("未找到支持的图片、PDF 或文本文件", "error");
 
-  if (valid.length === 1 && !isFolder) {
-    showLoading(`正在导入「${valid[0].name}」...`);
+  showLoading(valid.length > 1 ? `正在查重检测 ${valid.length} 份档案...` : `正在检查并导入「${valid[0].name}」...`);
+  let toUpload = valid;
+  let skipped = [];
+  try {
+    const dedup = await filterDuplicateFilesForCurrentProject(valid);
+    toUpload = dedup.toUpload;
+    skipped = dedup.skipped;
+  } catch (_) {}
+
+  if (!toUpload.length) {
+    hideLoading();
+    return toast(
+      valid.length === 1
+        ? `「${valid[0].name}」已存在于当前项目中，未重复导入。`
+        : `所选的 ${valid.length} 份文件均已存在于当前项目中，未重复导入。`,
+      "info"
+    );
+  }
+
+  if (toUpload.length === 1 && !isFolder) {
+    $("#loadingText").textContent = `正在导入「${toUpload[0].name}」...`;
     try {
-      const data = await uploadSingleFileSilent(valid[0]);
+      const data = await uploadSingleFileSilent(toUpload[0]);
       await loadDocuments(data.document.id);
-      toast(`已导入「${valid[0].name}」，点击「✨ 一键识别并对照翻译」即可处理`, "success");
+      const skipNote = skipped.length ? `（已自动跳过 ${skipped.length} 份重复文件）` : "";
+      toast(`已导入「${toUpload[0].name}」${skipNote}，点击「✨ 一键识别并对照翻译」即可处理`, "success");
     } catch (e) { toast(e.message, "error"); } finally { hideLoading(); }
     return;
   }
 
-  showLoading(`正在批量导入 ${valid.length} 份档案...`);
   let okCount = 0;
   let firstDocId = null;
   try {
-    for (let i = 0; i < valid.length; i++) {
-      $("#loadingText").textContent = `正在导入 (${i + 1}/${valid.length})：${valid[i].name}`;
-      const res = await uploadSingleFileSilent(valid[i]);
+    for (let i = 0; i < toUpload.length; i++) {
+      const szMb = toUpload[i].size > 10 * 1024 * 1024 ? `（${(toUpload[i].size / (1024 * 1024)).toFixed(0)} MB）` : "";
+      $("#loadingText").textContent = `正在导入 (${i + 1}/${toUpload.length})：${toUpload[i].name}${szMb}`;
+      const res = await uploadSingleFileSilent(toUpload[i]);
       if (!firstDocId) firstDocId = res.document.id;
       okCount++;
     }
     await loadDocuments(firstDocId);
-    toast(`已成功导入 ${okCount} 份档案！已为你打开批量防限流队列面板。`, "success");
+    const skipNote = skipped.length ? `，自动跳过 ${skipped.length} 份已导入的重复文件` : "";
+    toast(`已成功导入 ${okCount} 份新档案${skipNote}！已为你打开批量防限流队列面板。`, "success");
     openBatchModal(isFolder && getDocFolderName(state.currentDoc) ? "current_folder" : "unprocessed");
   } catch (e) {
     toast(`批量导入中断：${e.message}`, "error");
@@ -1729,7 +2162,7 @@ async function runRateLimitedTranslationForDoc(docId, delaySec, pauseEvery, paus
     const label = getSegLabel(s, idx);
     setBatchProgress(null, `正在精译 (${i + 1}/${pending.length})：${label}`);
     try {
-      await api("/api/ai/translate", {
+      await batchApi("/api/ai/translate", {
         method: "POST",
         body: JSON.stringify({
           document_id: docId,
@@ -1743,6 +2176,10 @@ async function runRateLimitedTranslationForDoc(docId, delaySec, pauseEvery, paus
       done++;
       appendBatchLog(`✅ 精译完成：${label}`);
     } catch (err) {
+      if (batchCtrl.stopped || (err && err.name === "AbortError")) {
+        appendBatchLog(`⏹ 已中断当前精译请求（${label}）。`);
+        break;
+      }
       appendBatchLog(`❌ 精译失败（${label}）：${err.message}`);
     }
     setBatchProgress(Math.round(((i + 1) / pending.length) * 100));
@@ -1771,31 +2208,40 @@ async function sleepWithCountdown(seconds, reasonText) {
   }
 }
 
-async function renderImageUrlToOptimizedB64(url) {
+async function renderImageUrlToOptimizedB64(url, docTypeOverride = null) {
+  const { maxDim, quality } = getOcrImageCompressionParams(docTypeOverride);
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      const maxDim = 2200;
       let w = img.naturalWidth, h = img.naturalHeight;
       if (Math.max(w, h) > maxDim) { const r = maxDim / Math.max(w, h); w = Math.round(w * r); h = Math.round(h * r); }
       const c = document.createElement("canvas"); c.width = w; c.height = h;
       const ctx = c.getContext("2d");
       if (state.viewer.highContrast) ctx.filter = "contrast(1.45) brightness(1.05) grayscale(0.4)";
       ctx.drawImage(img, 0, 0, w, h);
-      resolve({ b64: c.toDataURL("image/jpeg", 0.92).split(",")[1], mime: "image/jpeg" });
+      resolve({ b64: c.toDataURL("image/jpeg", quality).split(",")[1], mime: "image/jpeg" });
     };
     img.onerror = () => reject(new Error("图像加载失败"));
     img.src = url;
   });
 }
 
-async function renderPdfUrlPageToB64(pdfDoc, pageNum) {
+async function renderPdfUrlPageToB64(pdfDoc, pageNum, docTypeOverride = null) {
+  const { maxDim, quality, pdfScale } = getOcrImageCompressionParams(docTypeOverride);
   const page = await pdfDoc.getPage(pageNum);
-  const vp = page.getViewport({ scale: 1.9 });
+  const vp = page.getViewport({ scale: pdfScale });
   const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
   await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-  return { b64: c.toDataURL("image/jpeg", 0.92).split(",")[1], mime: "image/jpeg" };
+  if (Math.max(c.width, c.height) > maxDim) {
+    const ratio = maxDim / Math.max(c.width, c.height);
+    const out = document.createElement("canvas");
+    out.width = Math.round(c.width * ratio);
+    out.height = Math.round(c.height * ratio);
+    out.getContext("2d").drawImage(c, 0, 0, out.width, out.height);
+    return { b64: out.toDataURL("image/jpeg", quality).split(",")[1], mime: "image/jpeg" };
+  }
+  return { b64: c.toDataURL("image/jpeg", quality).split(",")[1], mime: "image/jpeg" };
 }
 
 async function runBatchQueue() {
@@ -2028,7 +2474,7 @@ async function runBatchQueue() {
             }, 1000);
             let cleanRes;
             try {
-              cleanRes = await api("/api/ai/clean-pdf", { method: "POST", body: JSON.stringify(payload) });
+              cleanRes = await batchApi("/api/ai/clean-pdf", { method: "POST", body: JSON.stringify(payload) });
             } finally {
               clearInterval(pollTimer);
             }
@@ -2055,8 +2501,8 @@ async function runBatchQueue() {
           const srcLabel = doc.filename || doc.title;
           setBatchProgress(Math.round((di / targetDocs.length) * 100), `🧹 ${engineLabel} 正在识别 (${di + 1}/${targetDocs.length})：${srcLabel}`, `⚡ ${engineLabel} (${di + 1}/${targetDocs.length}) · ${doc.title}`);
           try {
-            const imgData = await renderImageUrlToOptimizedB64(`/api/documents/${encodeURIComponent(doc.id)}/file`);
-            await api("/api/ai/ocr", {
+            const imgData = await renderImageUrlToOptimizedB64(`/api/documents/${encodeURIComponent(doc.id)}/file`, doc.doc_type || batchLangOpts.doc_type);
+            await batchApi("/api/ai/ocr", {
               method: "POST",
               body: JSON.stringify({
                 document_id: doc.id,
@@ -2136,8 +2582,9 @@ async function runBatchQueue() {
         const srcLabel = t.isPdf ? `${t.doc.filename || t.doc.title} · 第 ${t.pageNum}/${t.totalPages} 页` : (t.doc.filename || t.doc.title);
         setBatchProgress(null, `正在处理 (${i + 1}/${tasks.length})：${srcLabel}`, `⚡ 批量处理 (${i + 1}/${tasks.length}) · ${t.doc.title}`);
         try {
-          const imgData = t.isPdf ? await renderPdfUrlPageToB64(t.pdfDoc, t.pageNum) : await renderImageUrlToOptimizedB64(t.url);
-          await api("/api/ai/ocr", {
+          const _batchDocType = (t.doc && t.doc.doc_type) || batchLangOpts.doc_type;
+          const imgData = t.isPdf ? await renderPdfUrlPageToB64(t.pdfDoc, t.pageNum, _batchDocType) : await renderImageUrlToOptimizedB64(t.url, _batchDocType);
+          await batchApi("/api/ai/ocr", {
             method: "POST",
             body: JSON.stringify({
               document_id: t.doc.id,
@@ -2156,6 +2603,10 @@ async function runBatchQueue() {
           done++;
           appendBatchLog(`✅ 完成：${srcLabel}`);
         } catch (err) {
+          if (batchCtrl.stopped || (err && err.name === "AbortError")) {
+            appendBatchLog(`⏹ 已中断当前识别请求（${srcLabel}）。`);
+            break;
+          }
           appendBatchLog(`❌ 失败（${srcLabel}）：${err.message}`);
         }
         setBatchProgress(Math.round(((i + 1) / tasks.length) * 100));
@@ -2182,32 +2633,61 @@ async function runBatchQueue() {
       };
     }
   } catch (e) {
-    appendBatchLog(`❌ 处理失败：${e.message}`);
-    setBatchProgress(null, `❌ ${e.message}`);
-    donePopupInfo = {
-      ok: false,
-      title: "❌ 批量处理出错",
-      message: `处理中断：${e.message}`,
-      projectId: batchProjectId,
-      docId: targetDocs[0] ? targetDocs[0].id : batchDocId,
-    };
+    if (batchCtrl.stopped || (e && e.name === "AbortError")) {
+      appendBatchLog("⏹ 队列已立即终止，前序已完成的页/批次均已自动保存。");
+      setBatchProgress(null, "⏹ 批量队列已手动终止");
+      toast("批量队列已终止（已完成部分已自动保存）", "info");
+      await refreshAfterBatchSilently(batchProjectId, targetDocs.length === 1 ? targetDocs[0].id : batchDocId);
+      donePopupInfo = {
+        ok: false,
+        title: "⏹ 批量队列已停止",
+        message: "已立即中断当前请求，前序已完成的页/批次均已保留。",
+        projectId: batchProjectId,
+        docId: targetDocs[0] ? targetDocs[0].id : batchDocId,
+      };
+    } else {
+      appendBatchLog(`❌ 处理失败：${e.message}`);
+      setBatchProgress(null, `❌ ${e.message}`);
+      donePopupInfo = {
+        ok: false,
+        title: "❌ 批量处理出错",
+        message: `处理中断：${e.message}`,
+        projectId: batchProjectId,
+        docId: targetDocs[0] ? targetDocs[0].id : batchDocId,
+      };
+    }
   } finally {
     const wasMinimized = batchCtrl.minimized || $("#batchModal").classList.contains("hidden");
     batchCtrl.running = false;
     batchCtrl.minimized = false;
+    batchCtrl.abortController = null;
     if ($("#batchMiniPill")) $("#batchMiniPill").classList.add("hidden");
     if ($("#btnMinimizeBatch")) $("#btnMinimizeBatch").classList.add("hidden");
     $("#btnStartBatch").classList.remove("hidden");
     $("#btnPauseBatch").classList.add("hidden");
-    $("#btnStopBatch").classList.add("hidden");
+    const stopBtn = $("#btnStopBatch");
+    if (stopBtn) {
+      stopBtn.disabled = false;
+      stopBtn.textContent = "终止队列";
+      stopBtn.classList.add("hidden");
+    }
     if (donePopupInfo && wasMinimized) {
       showBatchDonePopup(donePopupInfo);
     }
   }
 }
 
+function syncCompletedDocInList(updatedDoc) {
+  if (!updatedDoc) return;
+  const docIdx = state.documents.findIndex((d) => String(d.id) === String(updatedDoc.id));
+  if (docIdx >= 0) state.documents[docIdx] = updatedDoc;
+  renderDocSelect();
+}
+
 async function triggerOcr(includeTranslation) {
   if (!state.currentDoc) return toast("请先导入或选择文献", "error");
+  const targetDocId = state.currentDoc.id;
+  const targetDocTitle = state.currentDoc.title || state.currentDoc.filename || "当前文献";
   if ((state.currentDoc.segments || []).length) {
     await saveCurrentDocument(true);
   }
@@ -2215,15 +2695,20 @@ async function triggerOcr(includeTranslation) {
   if (!imgData && !state.currentDoc.has_file) {
     return toast("当前文献没有图像原件；若是纯文本请直接点「🌐 精译/重译」", "error");
   }
-  const srcRef = state.viewer.isPdf
-    ? `${state.currentDoc.filename || state.currentDoc.title} · 第 ${state.viewer.pdfPage}/${state.viewer.pdfTotal} 页`
+  const isPdfNow = state.viewer.isPdf;
+  const pdfPageNow = state.viewer.pdfPage;
+  const srcRef = isPdfNow
+    ? `${state.currentDoc.filename || state.currentDoc.title} · 第 ${pdfPageNow}/${state.viewer.pdfTotal} 页`
     : (state.currentDoc.filename || state.currentDoc.title);
-  showLoading(includeTranslation ? "正在高精度识别原件并生成流畅对照译文..." : "正在高精度识别原件文字...");
+  const taskLabel = includeTranslation
+    ? `识别并翻译：${targetDocTitle}${isPdfNow ? ` (第${pdfPageNow}页)` : ""}`
+    : `识别原文：${targetDocTitle}${isPdfNow ? ` (第${pdfPageNow}页)` : ""}`;
+  const taskId = beginAiTask(taskLabel, targetDocId);
   try {
     const data = await api("/api/ai/ocr", {
       method: "POST",
       body: JSON.stringify({
-        document_id: state.currentDoc.id,
+        document_id: targetDocId,
         image_b64: imgData ? imgData.b64 : null,
         image_mime: imgData ? imgData.mime : null,
         doc_type: $("#docTypeSelect").value,
@@ -2231,57 +2716,71 @@ async function triggerOcr(includeTranslation) {
         target_lang: $("#targetLangSelect").value,
         style: $("#transStyleSelect").value,
         include_translation: includeTranslation,
-        append: state.viewer.isPdf,
-        pdf_page: state.viewer.isPdf ? state.viewer.pdfPage : null,
+        append: isPdfNow,
+        pdf_page: isPdfNow ? pdfPageNow : null,
         source_ref: srcRef,
         prev_context: getCrossPagePrevContext(),
         source_prompt: ($("#docSourcePromptInput")?.value || state.currentDoc?.source_prompt || "").trim(),
       }),
     });
-    state.currentDoc = data.document;
-    const docIdx = state.documents.findIndex((d) => d.id === data.document.id);
-    if (docIdx >= 0) state.documents[docIdx] = data.document;
-    renderDocSelect();
-    state.activeSegIndex = typeof data.active_index === "number" ? data.active_index : Math.max(0, ((data.document && data.document.segments) || []).length - 1);
-    renderCurrentDocument({ preserveViewer: true });
-    toast(`处理完成（模型：${data.used_model || ""}）`, "success");
+    syncCompletedDocInList(data.document);
+    if (String(state.currentDocId) === String(targetDocId)) {
+      state.currentDoc = data.document;
+      state.activeSegIndex = typeof data.active_index === "number" ? data.active_index : Math.max(0, ((data.document && data.document.segments) || []).length - 1);
+      renderCurrentDocument({ preserveViewer: true });
+      toast(`处理完成（模型：${data.used_model || ""}）`, "success");
+      if (typeof scheduleSilentNextPagePrefetch === "function") scheduleSilentNextPagePrefetch(1200);
+    } else {
+      toast(`《${targetDocTitle}》识别处理完成（已自动保存）`, "success");
+    }
   } catch (e) {
-    toast(e.message, "error");
+    const prefix = String(state.currentDocId) === String(targetDocId) ? "" : `《${targetDocTitle}》`;
+    toast(`${prefix}${e.message}`, "error");
   } finally {
-    hideLoading();
+    endAiTask(taskId);
   }
 }
 
 async function triggerProofreadOcr() {
   if (!state.currentDoc) return toast("请先选择文献", "error");
+  const targetDocId = state.currentDoc.id;
+  const targetDocTitle = state.currentDoc.title || state.currentDoc.filename || "当前文献";
   const segs = collectSegmentsFromDOM();
   if (!segs.length) return toast("尚无初稿原文，请先执行识别", "error");
   const imgData = await captureOptimizedImageForOcr();
   if (!imgData && !state.currentDoc.has_file) return toast("缺少原件图像，无法视觉精校", "error");
-  showLoading("正在对照原图复核模糊字迹与错别字（二次精校）...");
+  const taskId = beginAiTask(`视觉二次精校：${targetDocTitle}`, targetDocId);
   try {
     const data = await api("/api/ai/proofread", {
       method: "POST",
       body: JSON.stringify({
-        document_id: state.currentDoc.id,
+        document_id: targetDocId,
         image_b64: imgData ? imgData.b64 : null,
         image_mime: imgData ? imgData.mime : null,
         segments: segs,
         source_lang: $("#sourceLangSelect").value,
       }),
     });
-    state.currentDoc = data.document;
-    renderSegments();
-    toast("视觉二次精校完成！请查看标红/修正处，并可点击「🌐 精译/重译」同步更新译文。", "success");
+    syncCompletedDocInList(data.document);
+    if (String(state.currentDocId) === String(targetDocId)) {
+      state.currentDoc = data.document;
+      renderSegments();
+      toast("视觉二次精校完成！请查看标红/修正处，并可点击「🌐 精译/重译」同步更新译文。", "success");
+    } else {
+      toast(`《${targetDocTitle}》视觉二次精校完成（已自动保存）`, "success");
+    }
   } catch (e) {
-    toast(e.message, "error");
+    const prefix = String(state.currentDocId) === String(targetDocId) ? "" : `《${targetDocTitle}》`;
+    toast(`${prefix}${e.message}`, "error");
   } finally {
-    hideLoading();
+    endAiTask(taskId);
   }
 }
 
 async function triggerTranslateOnly() {
   if (!state.currentDoc) return toast("请先选择文献", "error");
+  const targetDocId = state.currentDoc.id;
+  const targetDocTitle = state.currentDoc.title || state.currentDoc.filename || "当前文献";
   const segs = collectSegmentsFromDOM();
   if (!segs.length) return toast("暂无可翻译的原文段落", "error");
   if (state.viewer.isPdf && state.activeSegIndex < 0) {
@@ -2290,12 +2789,15 @@ async function triggerTranslateOnly() {
   const isMulti = segs.length > 1;
   const activeIdx = Math.max(0, Math.min(state.activeSegIndex, segs.length - 1));
   captureTranslationUndoSnapshot(activeIdx);
-  showLoading(isMulti ? `正在精译当前页（${getSegLabel(segs[activeIdx], activeIdx)} · 自动衔接上页语境）...` : "正在按项目术语表执行两步精译与流畅度润色...");
+  const taskLabel = isMulti
+    ? `精译中：${targetDocTitle} · ${getSegLabel(segs[activeIdx], activeIdx)}`
+    : `精译中：${targetDocTitle}`;
+  const taskId = beginAiTask(taskLabel, targetDocId);
   try {
     const data = await api("/api/ai/translate", {
       method: "POST",
       body: JSON.stringify({
-        document_id: state.currentDoc.id,
+        document_id: targetDocId,
         segments: segs,
         segment_index: isMulti ? activeIdx : null,
         source_lang: $("#sourceLangSelect").value,
@@ -2305,27 +2807,36 @@ async function triggerTranslateOnly() {
         prev_context: getCrossPagePrevContext(),
       }),
     });
-    state.currentDoc = data.document;
-    renderCurrentDocument({ preserveViewer: true });
-    toast(`精译完成（模型：${data.used_model || ""}）`, "success");
+    syncCompletedDocInList(data.document);
+    if (String(state.currentDocId) === String(targetDocId)) {
+      state.currentDoc = data.document;
+      renderCurrentDocument({ preserveViewer: true });
+      toast(`精译完成（模型：${data.used_model || ""}）`, "success");
+    } else {
+      toast(`《${targetDocTitle}》精译完成（已自动保存）`, "success");
+    }
   } catch (e) {
-    toast(e.message, "error");
+    const prefix = String(state.currentDocId) === String(targetDocId) ? "" : `《${targetDocTitle}》`;
+    toast(`${prefix}${e.message}`, "error");
   } finally {
-    hideLoading();
+    endAiTask(taskId);
   }
 }
 
 async function polishSingleSegment(index) {
   if (!state.currentDoc) return;
+  const targetDocId = state.currentDoc.id;
+  const targetDocTitle = state.currentDoc.title || state.currentDoc.filename || "当前文献";
   const segs = collectSegmentsFromDOM();
   const hint = prompt("可选：输入对这段译文的润色要求（直接确定则默认大幅提升学术流畅度）：", "更符合中文史学表达，消除翻译腔");
   if (hint === null) return;
-  showLoading(`正在精细润色第 ${index + 1} 段译文...`);
+  captureTranslationUndoSnapshot(index);
+  const taskId = beginAiTask(`润色第 ${index + 1} 段：${targetDocTitle}`, targetDocId);
   try {
     const data = await api("/api/ai/polish-segment", {
       method: "POST",
       body: JSON.stringify({
-        document_id: state.currentDoc.id,
+        document_id: targetDocId,
         index,
         segments: segs,
         source_lang: $("#sourceLangSelect").value,
@@ -2334,32 +2845,46 @@ async function polishSingleSegment(index) {
         user_hint: hint,
       }),
     });
-    state.currentDoc = data.document;
-    renderSegments();
-    toast(`第 ${index + 1} 段译文已精修更新`, "success");
+    syncCompletedDocInList(data.document);
+    if (String(state.currentDocId) === String(targetDocId)) {
+      state.currentDoc = data.document;
+      renderSegments();
+      toast(`第 ${index + 1} 段译文已精修更新`, "success");
+    } else {
+      toast(`《${targetDocTitle}》第 ${index + 1} 段润色完成（已自动保存）`, "success");
+    }
   } catch (e) {
-    toast(e.message, "error");
+    const prefix = String(state.currentDocId) === String(targetDocId) ? "" : `《${targetDocTitle}》`;
+    toast(`${prefix}${e.message}`, "error");
   } finally {
-    hideLoading();
+    endAiTask(taskId);
   }
 }
 
 async function triggerExtractEntities() {
   if (!state.currentDoc) return toast("请先选择文献", "error");
+  const targetDocId = state.currentDoc.id;
+  const targetDocTitle = state.currentDoc.title || state.currentDoc.filename || "当前文献";
   await saveCurrentDocument(true);
-  showLoading("正在提取人物、地点、纪年与核心历史术语...");
+  const taskId = beginAiTask(`提取历史实体：${targetDocTitle}`, targetDocId);
   try {
     const data = await api("/api/ai/extract-entities", {
       method: "POST",
-      body: JSON.stringify({ document_id: state.currentDoc.id }),
+      body: JSON.stringify({ document_id: targetDocId }),
     });
-    state.currentDoc = data.document;
-    renderSummaryAndEntities(true);
-    toast("历史实体提取完成！点击右上角按钮可随时收起/展开，同步 Obsidian 时自动生成双向链接。", "success");
+    syncCompletedDocInList(data.document);
+    if (String(state.currentDocId) === String(targetDocId)) {
+      state.currentDoc = data.document;
+      renderSummaryAndEntities(true);
+      toast("历史实体提取完成！点击右上角按钮可随时收起/展开，同步 Obsidian 时自动生成双向链接。", "success");
+    } else {
+      toast(`《${targetDocTitle}》历史实体提取完成（已自动保存）`, "success");
+    }
   } catch (e) {
-    toast(e.message, "error");
+    const prefix = String(state.currentDocId) === String(targetDocId) ? "" : `《${targetDocTitle}》`;
+    toast(`${prefix}${e.message}`, "error");
   } finally {
-    hideLoading();
+    endAiTask(taskId);
   }
 }
 
@@ -3069,7 +3594,11 @@ function bindEvents() {
   if ($("#btnBatchDoneOpen")) $("#btnBatchDoneOpen").addEventListener("click", async () => {
     $("#batchDonePopup").classList.add("hidden");
     const tgt = batchCtrl.doneTarget;
-    if (tgt && tgt.docId) await jumpToKnowledgeHit(tgt.projectId, tgt.docId, 0, 1);
+    if (tgt && typeof tgt.onOpen === "function") {
+      await tgt.onOpen();
+    } else if (tgt && tgt.docId) {
+      await jumpToKnowledgeHit(tgt.projectId, tgt.docId, 0, 1);
+    }
   });
   if ($("#batchScopeGrid")) {
     $("#batchScopeGrid").addEventListener("click", (e) => {
@@ -3085,6 +3614,10 @@ function bindEvents() {
     modeGrid.addEventListener("click", (e) => {
       const card = e.target.closest(".pdf-mode-card");
       if (!card) return;
+      if (card.dataset.action === "orient") {
+        openOrientModal();
+        return;
+      }
       modeGrid.querySelectorAll(".pdf-mode-card").forEach((c) => c.classList.remove("active"));
       card.classList.add("active");
       if ($("#pdfBatchModeSelect")) $("#pdfBatchModeSelect").value = card.dataset.mode || "vlm_pages";
@@ -3131,7 +3664,24 @@ function bindEvents() {
     batchCtrl.paused = !batchCtrl.paused;
     $("#btnPauseBatch").textContent = batchCtrl.paused ? "▶ 继续" : "⏸ 暂停";
   });
-  $("#btnStopBatch").addEventListener("click", () => { batchCtrl.stopped = true; batchCtrl.paused = false; });
+  $("#btnStopBatch").addEventListener("click", () => {
+    if (!batchCtrl.running) return;
+    if (!confirm("确定要立即终止当前的批量处理队列吗？\n\n已完成的页/批次会自动保留，正在处理中的当前请求会立即中断。")) {
+      return;
+    }
+    batchCtrl.stopped = true;
+    batchCtrl.paused = false;
+    const stopBtn = $("#btnStopBatch");
+    if (stopBtn) {
+      stopBtn.disabled = true;
+      stopBtn.textContent = "正在终止...";
+    }
+    appendBatchLog("⏹ 已确认终止队列，正在立即中断当前请求...");
+    setBatchProgress(null, "⏹ 正在终止批量队列...");
+    if (batchCtrl.abortController) {
+      try { batchCtrl.abortController.abort(); } catch (_) {}
+    }
+  });
 
   const dz = $("#dropZone");
   dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
@@ -3333,8 +3883,20 @@ function bindEvents() {
   }
 
   // Left viewer Ctrl/Cmd + Wheel zoom, continuous-PDF scroll sync & drag-to-pan (when not in crop mode)
+  // Flush reading position reliably before tab close / page hide / reboot
+  const flushOnLeave = () => saveLastSession(true);
+  window.addEventListener("pagehide", flushOnLeave);
+  window.addEventListener("beforeunload", flushOnLeave);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushOnLeave();
+  });
+
   const viewerWrap = $("#dropZone");
   if (viewerWrap) {
+    const markManualScroll = () => { state.viewer.userManualScrolled = true; };
+    viewerWrap.addEventListener("wheel", markManualScroll, { passive: true });
+    viewerWrap.addEventListener("pointerdown", markManualScroll, { passive: true });
+    viewerWrap.addEventListener("touchstart", markManualScroll, { passive: true });
     let _pdfScrollSyncTimer = null;
     viewerWrap.addEventListener("scroll", () => {
       if (!isPdfContinuousActive()) return;
@@ -6202,3 +6764,1094 @@ function initV36Features() {
     }
   });
 }
+
+
+/* ==================== v3.6.4 Batch Image Orientation Straightener (Concurrent + Background) ==================== */
+const orientState = {
+  docs: [],
+  results: new Map(), // docId -> { rotate: 0|90|180|270, reason: string, checked: bool, thumbUrl: string }
+  running: false,
+  minimized: false,
+  abortController: null,
+};
+
+function isImageDocItem(doc) {
+  if (!doc || !doc.has_file) return false;
+  const fn = String(doc.filename || doc.title || "").toLowerCase();
+  const mime = String(doc.mime_type || "").toLowerCase();
+  if (fn.endsWith(".pdf") || mime.includes("pdf") || fn.endsWith(".txt") || fn.endsWith(".md") || mime.startsWith("text/")) return false;
+  return mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(fn);
+}
+
+function getOrientScopeImageDocs() {
+  const scope = ($("#batchScopeSelect") && $("#batchScopeSelect").value) || "current_folder";
+  const docs = Array.isArray(state.documents) ? state.documents : [];
+  let scoped = [];
+  if (scope === "current_doc") {
+    scoped = state.currentDoc ? [state.currentDoc] : [];
+  } else if (scope === "current_folder") {
+    const curFolder = getDocFolderName(state.currentDoc);
+    scoped = curFolder ? docs.filter((d) => getDocFolderName(d) === curFolder) : (state.currentDoc ? [state.currentDoc] : []);
+  } else if (scope === "unprocessed") {
+    scoped = docs.filter((d) => !d.segments || !d.segments.length);
+  } else {
+    scoped = docs;
+  }
+  return scoped.filter(isImageDocItem);
+}
+
+function populateOrientVisionModels() {
+  const pSel = $("#orientProviderSelect");
+  const mSel = $("#orientModelSelect");
+  if (!pSel || !mSel) return;
+  const visionProvs = (state.providers || []).filter((p) => p.api_type !== "mineru" && p.api_type !== "paddleocr");
+  const readyProvs = visionProvs.filter((p) => isProviderReady(p));
+  const list = readyProvs.length ? readyProvs : visionProvs;
+  if (!list.length) {
+    pSel.innerHTML = `<option value="">未配置视觉模型</option>`;
+    mSel.innerHTML = `<option value="">—</option>`;
+    return;
+  }
+  const preferredPid = (list.find((p) => p.id === state.settings.ocr_provider_id)
+    || list.find((p) => p.id === state.settings.translate_provider_id)
+    || list[0]).id;
+  pSel.innerHTML = list.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === preferredPid ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("");
+  const fillModels = (pid) => {
+    const prov = list.find((p) => p.id === pid) || list[0];
+    const models = (prov && prov.models && prov.models.length) ? prov.models : [];
+    const prefMid = (pid === state.settings.ocr_provider_id ? state.settings.ocr_model_id : "")
+      || (models.find((m) => m.verified) || models[0] || {}).id || "";
+    mSel.innerHTML = models.length
+      ? models.map((m) => `<option value="${escapeHtml(m.id)}" ${m.id === prefMid ? "selected" : ""}>${escapeHtml(m.id)}</option>`).join("")
+      : `<option value="">默认模型</option>`;
+  };
+  fillModels(preferredPid);
+  pSel.onchange = () => fillModels(pSel.value);
+}
+
+function orientAngleLabel(deg) {
+  if (deg === 90) return "顺时针 90°";
+  if (deg === 180) return "旋转 180°";
+  if (deg === 270) return "逆时针 90°";
+  return "已正向 (0°)";
+}
+
+function setOrientProgress(pct, statusText, miniText) {
+  if (typeof pct === "number" && !isNaN(pct)) {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    if ($("#orientBarFill")) $("#orientBarFill").style.width = `${clamped}%`;
+    if ($("#orientMiniPct")) $("#orientMiniPct").textContent = `${clamped}%`;
+  }
+  if (statusText !== undefined && statusText !== null) {
+    if ($("#orientStatusText")) $("#orientStatusText").textContent = statusText;
+    if ($("#orientMiniText")) $("#orientMiniText").textContent = miniText || statusText;
+  }
+}
+
+function minimizeOrientToBackground(silent = false) {
+  $("#orientModal").classList.add("hidden");
+  if ($("#batchModal")) $("#batchModal").classList.add("hidden");
+  if (orientState.running) {
+    orientState.minimized = true;
+    if ($("#orientMiniPill")) $("#orientMiniPill").classList.remove("hidden");
+    if (!silent) toast("图片方向检测已转入后台运行，你可以先去读其他文献，完成后会弹窗提醒去一键转正", "info");
+  }
+}
+
+function restoreOrientModalFromBackground() {
+  orientState.minimized = false;
+  if ($("#orientMiniPill")) $("#orientMiniPill").classList.add("hidden");
+  $("#orientModal").classList.remove("hidden");
+  renderOrientGrid();
+}
+
+function updateOrientApplyBtn() {
+  const btn = $("#btnApplyOrient");
+  const sumEl = $("#orientSummaryText");
+  let needCnt = 0;
+  let checkedCnt = 0;
+  for (const r of orientState.results.values()) {
+    if (r.rotate !== 0) needCnt++;
+    if (r.checked && r.rotate !== 0) checkedCnt++;
+  }
+  if (sumEl) {
+    sumEl.textContent = orientState.results.size
+      ? `已检 ${orientState.results.size}/${orientState.docs.length} 张 · 需旋转 ${needCnt} 张 · 已勾选 ${checkedCnt} 张`
+      : "";
+  }
+  if (btn) {
+    btn.disabled = orientState.running || checkedCnt === 0;
+    btn.textContent = checkedCnt > 0 ? `一键转正选中图片（${checkedCnt} 张）` : "一键转正选中图片";
+  }
+}
+
+function renderOrientGrid() {
+  const grid = $("#orientGrid");
+  if (!grid) return;
+  const showAll = Boolean($("#orientShowAllToggle") && $("#orientShowAllToggle").checked);
+  const items = [];
+  for (const doc of orientState.docs) {
+    const r = orientState.results.get(doc.id);
+    if (!r) continue;
+    if (showAll || r.rotate !== 0) items.push({ doc, r });
+  }
+  updateOrientApplyBtn();
+  if (!orientState.results.size) {
+    grid.innerHTML = `<div class="orient-empty">点击下方「开始 AI 方向检测」后，系统会并行扫描并列出需要旋转的图片缩略图供你核对。</div>`;
+    return;
+  }
+  if (!items.length) {
+    grid.innerHTML = `<div class="orient-empty">🎉 检测范围内的图片全部已是正向，无需旋转！（勾选上方「也显示无需旋转的正常图片」可手动微调）</div>`;
+    return;
+  }
+  grid.innerHTML = items.map(({ doc, r }) => `
+    <div class="orient-card ${r.rotate !== 0 ? "needs-rot" : ""}" data-doc-id="${escapeHtml(doc.id)}">
+      <div class="orient-card-top">
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+          <input type="checkbox" class="orient-check" data-doc-id="${escapeHtml(doc.id)}" ${r.checked && r.rotate !== 0 ? "checked" : ""} ${r.rotate === 0 ? "disabled" : ""} />
+          <span class="orient-angle-pill">${orientAngleLabel(r.rotate)}</span>
+        </label>
+      </div>
+      <div class="orient-thumb-box">
+        <img class="orient-thumb" src="${escapeHtml(r.thumbUrl)}" style="transform:rotate(${r.rotate}deg);" alt="${escapeHtml(doc.title)}" />
+      </div>
+      <div class="orient-name" title="${escapeHtml(doc.filename || doc.title)}">${escapeHtml(doc.title || doc.filename)}</div>
+      <div class="orient-card-actions">
+        <span style="font-size:10.5px;color:var(--text-sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(r.reason || (r.rotate ? "建议转正" : "正向"))}</span>
+        <button type="button" class="orient-cycle-btn" data-doc-id="${escapeHtml(doc.id)}" title="手动切换旋转角度">↻ 换角度</button>
+      </div>
+    </div>
+  `).join("");
+
+  grid.querySelectorAll(".orient-check").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const r = orientState.results.get(cb.dataset.docId);
+      if (r) {
+        r.checked = cb.checked;
+        updateOrientApplyBtn();
+      }
+    });
+  });
+  grid.querySelectorAll(".orient-cycle-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const r = orientState.results.get(btn.dataset.docId);
+      if (!r) return;
+      const order = [0, 90, 180, 270];
+      r.rotate = order[(order.indexOf(r.rotate) + 1) % order.length];
+      r.checked = r.rotate !== 0;
+      r.reason = r.rotate ? "手动指定" : "跳过旋转";
+      renderOrientGrid();
+    });
+  });
+}
+
+function openOrientModal() {
+  if (orientState.running) {
+    restoreOrientModalFromBackground();
+    return;
+  }
+  const docs = getOrientScopeImageDocs();
+  if (!docs.length) {
+    return toast("当前批处理范围内没有可检测的图片文件（仅支持图片；PDF 请直接运行批处理）", "info");
+  }
+  orientState.docs = docs;
+  orientState.results = new Map();
+  orientState.running = false;
+  orientState.minimized = false;
+  orientState.abortController = null;
+  populateOrientVisionModels();
+  if ($("#orientScopeInfo")) $("#orientScopeInfo").textContent = `当前范围共 ${docs.length} 张图片（3 路并发加速）`;
+  setOrientProgress(0, "就绪，点击「开始 AI 方向检测」扫描当前范围的图片（可随时切到后台）。");
+  if ($("#orientShowAllToggle")) $("#orientShowAllToggle").checked = false;
+  if ($("#btnStartOrientDetect")) $("#btnStartOrientDetect").disabled = false;
+  if ($("#btnStopOrientDetect")) $("#btnStopOrientDetect").classList.add("hidden");
+  if ($("#btnMinimizeOrient")) $("#btnMinimizeOrient").classList.add("hidden");
+  if ($("#orientMiniPill")) $("#orientMiniPill").classList.add("hidden");
+  renderOrientGrid();
+  $("#orientModal").classList.remove("hidden");
+}
+
+function closeOrientModal() {
+  if (orientState.running) {
+    minimizeOrientToBackground(false);
+    return;
+  }
+  orientState.minimized = false;
+  if ($("#orientMiniPill")) $("#orientMiniPill").classList.add("hidden");
+  $("#orientModal").classList.add("hidden");
+}
+
+async function renderImageUrlToThumb(url, maxDim = 384) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      let w = img.naturalWidth || 1, h = img.naturalHeight || 1;
+      if (Math.max(w, h) > maxDim) {
+        const ratio = maxDim / Math.max(w, h);
+        w = Math.max(1, Math.round(w * ratio));
+        h = Math.max(1, Math.round(h * ratio));
+      }
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      const dataUrl = c.toDataURL("image/jpeg", 0.72);
+      resolve({ b64: dataUrl.split(",")[1], mime: "image/jpeg", dataUrl });
+    };
+    img.onerror = () => reject(new Error("图片读取失败"));
+    img.src = url;
+  });
+}
+
+async function runOrientDetection() {
+  if (orientState.running || !orientState.docs.length) return;
+  const pid = ($("#orientProviderSelect") && $("#orientProviderSelect").value) || "";
+  const mid = ($("#orientModelSelect") && $("#orientModelSelect").value) || "";
+  orientState.running = true;
+  orientState.minimized = false;
+  orientState.results = new Map();
+  const ctrl = new AbortController();
+  orientState.abortController = ctrl;
+  if ($("#btnStartOrientDetect")) $("#btnStartOrientDetect").disabled = true;
+  if ($("#btnStopOrientDetect")) $("#btnStopOrientDetect").classList.remove("hidden");
+  if ($("#btnMinimizeOrient")) $("#btnMinimizeOrient").classList.remove("hidden");
+  renderOrientGrid();
+
+  const total = orientState.docs.length;
+  let nextIdx = 0;
+  let completed = 0;
+  let errCount = 0;
+  let fatalErr = "";
+  const CONCURRENCY = Math.min(3, total);
+
+  setOrientProgress(2, `正在 3 路并行检测方向 (0/${total})...`, `↻ 方向检测 (0/${total})`);
+
+  const worker = async () => {
+    while (!ctrl.signal.aborted) {
+      const myIdx = nextIdx++;
+      if (myIdx >= total) break;
+      const doc = orientState.docs[myIdx];
+      try {
+        const thumb = await renderImageUrlToThumb(`/api/documents/${encodeURIComponent(doc.id)}/file?t=${Date.now()}`, 384);
+        if (ctrl.signal.aborted) break;
+        const res = await api("/api/ai/detect-orientation", {
+          method: "POST",
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            image_b64: thumb.b64,
+            image_mime: thumb.mime,
+            provider_id: pid || undefined,
+            model_id: mid || undefined,
+          }),
+        });
+        const rot = [0, 90, 180, 270].includes(Number(res.rotate)) ? Number(res.rotate) : 0;
+        orientState.results.set(doc.id, {
+          rotate: rot,
+          reason: res.reason || "",
+          checked: rot !== 0,
+          thumbUrl: thumb.dataUrl,
+        });
+      } catch (e) {
+        if (ctrl.signal.aborted || (e && e.name === "AbortError")) break;
+        errCount++;
+        if (errCount >= 3 && orientState.results.size === 0) {
+          fatalErr = e.message || String(e);
+          try { ctrl.abort(); } catch (_) {}
+          break;
+        }
+      }
+      completed++;
+      const pct = Math.round((completed / total) * 100);
+      setOrientProgress(
+        pct,
+        `正在并行检测方向 (${completed}/${total})：${doc.title || doc.filename}`,
+        `↻ 方向检测 (${completed}/${total})`
+      );
+      if (!orientState.minimized) renderOrientGrid();
+      else updateOrientApplyBtn();
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+    const wasMinimized = orientState.minimized || $("#orientModal").classList.contains("hidden");
+    let needCnt = 0;
+    for (const r of orientState.results.values()) {
+      if (r.rotate !== 0) needCnt++;
+    }
+    if (fatalErr) {
+      setOrientProgress(null, `❌ 检测失败：${fatalErr}`);
+      toast(`方向检测失败：${fatalErr}`, "error");
+    } else if (ctrl.signal.aborted) {
+      setOrientProgress(null, `已停止检测（已扫描 ${orientState.results.size}/${total} 张），下方已检出图片仍可勾选转正。`);
+    } else {
+      setOrientProgress(100, `检测完成！共扫描 ${orientState.results.size}/${total} 张图片，发现 ${needCnt} 张需旋转。`);
+      if (wasMinimized) {
+        showBatchDonePopup({
+          ok: true,
+          title: needCnt > 0 ? "↻ 图片方向检测完成" : "✅ 图片方向全部正常",
+          message: needCnt > 0
+            ? `共检测 ${orientState.results.size} 张图片，发现 ${needCnt} 张需要旋转（90°/180°/270°），点击下方按钮立即预览并一键转正。`
+            : `共检测 ${orientState.results.size} 张图片，全部已是正向，无需旋转！`,
+          openLabel: needCnt > 0 ? "去一键转正" : "查看结果",
+          onOpen: () => restoreOrientModalFromBackground(),
+        });
+        toast(
+          needCnt > 0
+            ? `方向检测完成：发现 ${needCnt} 张需旋转，点击右下角弹窗去一键转正`
+            : `方向检测完成：全部 ${orientState.results.size} 张均为正向！`,
+          "success"
+        );
+      }
+    }
+    renderOrientGrid();
+  } finally {
+    orientState.running = false;
+    orientState.minimized = false;
+    orientState.abortController = null;
+    if ($("#orientMiniPill")) $("#orientMiniPill").classList.add("hidden");
+    if ($("#btnStartOrientDetect")) $("#btnStartOrientDetect").disabled = false;
+    if ($("#btnStopOrientDetect")) $("#btnStopOrientDetect").classList.add("hidden");
+    if ($("#btnMinimizeOrient")) $("#btnMinimizeOrient").classList.add("hidden");
+    updateOrientApplyBtn();
+  }
+}
+
+async function rotateFullImageAndReplace(doc, angleDeg) {
+  const url = `/api/documents/${encodeURIComponent(doc.id)}/file?t=${Date.now()}`;
+  const img = await new Promise((resolve, reject) => {
+    const im = new Image();
+    im.crossOrigin = "anonymous";
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error(`加载原图失败：${doc.title}`));
+    im.src = url;
+  });
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  const swap = angleDeg === 90 || angleDeg === 270;
+  const c = document.createElement("canvas");
+  c.width = swap ? h : w;
+  c.height = swap ? w : h;
+  const ctx = c.getContext("2d");
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((angleDeg * Math.PI) / 180);
+  ctx.drawImage(img, -w / 2, -h / 2);
+
+  const isPng = String(doc.mime_type || "").toLowerCase().includes("png") || String(doc.filename || "").toLowerCase().endsWith(".png");
+  const outMime = isPng ? "image/png" : "image/jpeg";
+  const blob = await new Promise((resolve) => c.toBlob(resolve, outMime, isPng ? undefined : 0.94));
+  if (!blob) throw new Error("旋转导出图片失败");
+
+  const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}/replace-file`, {
+    method: "POST",
+    headers: { "Content-Type": outMime },
+    body: blob,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `保存旋转图片失败 (${res.status})`);
+  return data;
+}
+
+async function applySelectedOrientRotations() {
+  const targets = [];
+  for (const doc of orientState.docs) {
+    const r = orientState.results.get(doc.id);
+    if (r && r.checked && r.rotate !== 0) targets.push({ doc, angle: r.rotate });
+  }
+  if (!targets.length) return;
+  orientState.running = true;
+  if ($("#btnMinimizeOrient")) $("#btnMinimizeOrient").classList.remove("hidden");
+  updateOrientApplyBtn();
+  let ok = 0;
+  let curTouched = false;
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      const { doc, angle } = targets[i];
+      const pct = Math.round(((i + 1) / targets.length) * 100);
+      setOrientProgress(
+        pct,
+        `正在按原图分辨率转正保存 (${i + 1}/${targets.length})：${doc.title}`,
+        `↻ 转正保存 (${i + 1}/${targets.length})`
+      );
+      await rotateFullImageAndReplace(doc, angle);
+      ok++;
+      if (state.currentDoc && String(state.currentDoc.id) === String(doc.id)) curTouched = true;
+      const r = orientState.results.get(doc.id);
+      if (r) { r.rotate = 0; r.checked = false; r.reason = "已转正保存"; }
+    }
+    toast(`已成功转正并保存 ${ok} 张原图！现在可以直接启动 MinerU 批量处理。`, "success");
+    if (curTouched && state.currentDoc) {
+      const imgEl = $("#docImage");
+      if (imgEl && !imgEl.classList.contains("hidden")) {
+        imgEl.src = `/api/documents/${encodeURIComponent(state.currentDoc.id)}/file?t=${Date.now()}`;
+      }
+    }
+    orientState.running = false;
+    orientState.minimized = false;
+    if ($("#orientMiniPill")) $("#orientMiniPill").classList.add("hidden");
+    $("#orientModal").classList.add("hidden");
+  } catch (e) {
+    toast(`转正保存中断：${e.message}`, "error");
+  } finally {
+    orientState.running = false;
+    orientState.minimized = false;
+    if ($("#orientMiniPill")) $("#orientMiniPill").classList.add("hidden");
+    if ($("#btnMinimizeOrient")) $("#btnMinimizeOrient").classList.add("hidden");
+    updateOrientApplyBtn();
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const openBtn = $("#btnOpenOrientModal");
+  if (openBtn) openBtn.addEventListener("click", openOrientModal);
+  if ($("#btnCloseOrient")) $("#btnCloseOrient").addEventListener("click", closeOrientModal);
+  if ($("#btnCancelOrient")) $("#btnCancelOrient").addEventListener("click", closeOrientModal);
+  if ($("#btnMinimizeOrient")) $("#btnMinimizeOrient").addEventListener("click", () => minimizeOrientToBackground(false));
+  if ($("#orientMiniPill")) $("#orientMiniPill").addEventListener("click", restoreOrientModalFromBackground);
+  if ($("#btnStartOrientDetect")) $("#btnStartOrientDetect").addEventListener("click", runOrientDetection);
+  if ($("#btnStopOrientDetect")) $("#btnStopOrientDetect").addEventListener("click", () => {
+    if (orientState.abortController) { try { orientState.abortController.abort(); } catch (_) {} }
+  });
+  if ($("#orientShowAllToggle")) $("#orientShowAllToggle").addEventListener("change", renderOrientGrid);
+  if ($("#btnApplyOrient")) $("#btnApplyOrient").addEventListener("click", applySelectedOrientRotations);
+});
+
+
+/* ==================== v3.6.6 Background Silent Next-Page Pre-OCR & Translate ==================== */
+const PREFETCH_STORAGE_KEY = "doculab_prefetch_next_page";
+let _prefetchTimer = null;
+let _prefetchBusy = false;
+const _prefetchDoneKeys = new Set();
+
+function isSilentPrefetchEnabled() {
+  const chk = $("#chkPrefetchNextPage");
+  if (chk) return Boolean(chk.checked);
+  try { return localStorage.getItem(PREFETCH_STORAGE_KEY) === "1"; } catch (_) { return false; }
+}
+
+function scheduleSilentNextPagePrefetch(delayMs = 2500) {
+  if (_prefetchTimer) {
+    clearTimeout(_prefetchTimer);
+    _prefetchTimer = null;
+  }
+  if (!isSilentPrefetchEnabled()) return;
+  _prefetchTimer = setTimeout(() => {
+    _prefetchTimer = null;
+    runSilentNextPagePrefetch();
+  }, delayMs);
+}
+
+function getNextSiblingImageDoc(curDoc) {
+  if (!curDoc) return null;
+  const folder = getDocFolderName(curDoc);
+  const pool = folder
+    ? state.documents.filter((d) => getDocFolderName(d) === folder)
+    : state.documents.filter((d) => !getDocFolderName(d));
+  const idx = pool.findIndex((d) => String(d.id) === String(curDoc.id));
+  if (idx < 0 || idx + 1 >= pool.length) return null;
+  for (let i = idx + 1; i < pool.length; i++) {
+    const cand = pool[i];
+    if (!cand || !cand.has_file) continue;
+    const isCandPdf = (cand.mime_type || "").includes("pdf") || (cand.filename || "").toLowerCase().endsWith(".pdf");
+    const isCandImg = !isCandPdf && (
+      (cand.mime_type || "").startsWith("image/") ||
+      /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(cand.filename || "")
+    );
+    if (isCandImg) return cand;
+    // Stop at first non-image only if it's a direct neighbor PDF (avoid jumping past books)
+    break;
+  }
+  return null;
+}
+
+function buildPrefetchPrevContext(sourceDoc, isPdf, curPdfPage) {
+  const chk = $("#chkCrossPageContext");
+  if (chk && !chk.checked) return "";
+  if (!sourceDoc) return "";
+  const segs = sourceDoc.segments || [];
+  if (isPdf) {
+    const match = segs.find((s) => getSegPdfPage(s) === curPdfPage && ((s.original || "").trim() || (s.translation || "").trim()));
+    if (!match) return "";
+    const o = (match.original || "").trim().slice(-260);
+    const t = (match.translation || "").trim().slice(-240);
+    return `[PDF第${curPdfPage}页末尾]\n原文：${o}${t ? "\n译文：" + t : ""}`;
+  }
+  const last = segs.length ? segs[segs.length - 1] : null;
+  if (!last || (!(last.original || "").trim() && !(last.translation || "").trim())) return "";
+  const o = (last.original || "").trim().slice(-260);
+  const t = (last.translation || "").trim().slice(-240);
+  return `[前图「${sourceDoc.title || sourceDoc.filename || ""}」末尾]\n原文：${o}${t ? "\n译文：" + t : ""}`;
+}
+
+async function runSilentNextPagePrefetch() {
+  if (!isSilentPrefetchEnabled()) return;
+  if (_prefetchBusy) return;
+  if (!state.currentDoc) return;
+  if ((typeof batchCtrl !== "undefined" && batchCtrl && batchCtrl.running) ||
+      (typeof orientState !== "undefined" && orientState && orientState.running) ||
+      (typeof _aiTaskStack !== "undefined" && _aiTaskStack.length > 0)) {
+    // Busy with manual/batch/orientation task -> retry automatically after cooldown
+    scheduleSilentNextPagePrefetch(4000);
+    return;
+  }
+
+  const curDoc = state.currentDoc;
+  const docType = ($("#docTypeSelect") && $("#docTypeSelect").value) || curDoc.doc_type || "handwritten";
+  const sourceLang = ($("#sourceLangSelect") && $("#sourceLangSelect").value) || curDoc.source_lang || "自动识别";
+  const targetLang = ($("#targetLangSelect") && $("#targetLangSelect").value) || curDoc.target_lang || "简体中文";
+  const style = ($("#transStyleSelect") && $("#transStyleSelect").value) || "academic";
+  const sourcePrompt = ($("#docSourcePromptInput")?.value || curDoc.source_prompt || "").trim();
+
+  // Case A: Multi-page PDF -> pre-OCR & translate next page (or translate if already has original only)
+  if (state.viewer.isPdf && state.viewer.pdfDoc && (state.viewer.pdfTotal || 1) > 1) {
+    const curPage = state.viewer.pdfPage || 1;
+    const nextPage = curPage + 1;
+    if (nextPage > state.viewer.pdfTotal) return;
+
+    const segs = curDoc.segments || [];
+    const existIdx = segs.findIndex((s) => getSegPdfPage(s) === nextPage);
+    const existSeg = existIdx >= 0 ? segs[existIdx] : null;
+    const hasOrig = Boolean(existSeg && (existSeg.original || "").trim());
+    const hasTrans = Boolean(existSeg && (existSeg.translation || "").trim());
+    if (hasOrig && hasTrans) return;
+
+    const key = `pdf:${curDoc.id}:${nextPage}:${hasOrig ? "tr" : "ocr_tr"}`;
+    if (_prefetchDoneKeys.has(key)) return;
+
+    const targetDocId = curDoc.id;
+    const targetDocTitle = curDoc.title || curDoc.filename || "当前文献";
+    const pdfDocRef = state.viewer.pdfDoc;
+    const totalPages = state.viewer.pdfTotal;
+    const srcRef = `${curDoc.filename || curDoc.title} · 第 ${nextPage}/${totalPages} 页`;
+    const prevContext = buildPrefetchPrevContext(curDoc, true, curPage);
+
+    _prefetchBusy = true;
+    const actionText = hasOrig ? "预翻译中" : "预识别并翻译中";
+    const taskId = beginAiTask(`${actionText}：${targetDocTitle} (第${nextPage}页)`, targetDocId, true);
+    try {
+      let data = null;
+      if (hasOrig) {
+        // Already has original text (e.g. native text / MinerU / PaddleOCR), pre-translate only
+        data = await api("/api/ai/translate", {
+          method: "POST",
+          body: JSON.stringify({
+            document_id: targetDocId,
+            segments: segs,
+            segment_index: existIdx,
+            source_lang: sourceLang,
+            target_lang: targetLang,
+            style,
+            deep_polish: false,
+            prev_context: prevContext,
+          }),
+        });
+      } else {
+        const imgData = await renderPdfUrlPageToB64(pdfDocRef, nextPage, docType);
+        if (!imgData || !imgData.b64) return;
+        data = await api("/api/ai/ocr", {
+          method: "POST",
+          body: JSON.stringify({
+            document_id: targetDocId,
+            image_b64: imgData.b64,
+            image_mime: imgData.mime,
+            doc_type: docType,
+            source_lang: sourceLang,
+            target_lang: targetLang,
+            style,
+            include_translation: true,
+            append: true,
+            pdf_page: nextPage,
+            source_ref: srcRef,
+            prev_context: prevContext,
+            source_prompt: sourcePrompt,
+          }),
+        });
+      }
+      _prefetchDoneKeys.add(key);
+      if (data && data.document) {
+        syncCompletedDocInList(data.document);
+        if (String(state.currentDocId) === String(targetDocId) && state.currentDoc) {
+          const newSeg = (data.document.segments || []).find((s) => getSegPdfPage(s) === nextPage);
+          if (newSeg) {
+            state.currentDoc.segments = state.currentDoc.segments || [];
+            const curIdx = state.currentDoc.segments.findIndex((s) => getSegPdfPage(s) === nextPage);
+            if (curIdx >= 0) {
+              // Merge safely without clobbering if user is actively editing nextPage
+              const viewingNext = state.viewer.isPdf && state.viewer.pdfPage === nextPage;
+              if (!viewingNext || !(state.currentDoc.segments[curIdx].translation || "").trim()) {
+                state.currentDoc.segments[curIdx] = newSeg;
+              }
+            } else {
+              state.currentDoc.segments.push(newSeg);
+            }
+            if (state.viewer.isPdf && state.viewer.pdfPage === nextPage) {
+              syncRightPaneToPdfPage(nextPage);
+            }
+          }
+        }
+        toast(`后台已备好下一页（第 ${nextPage} 页原文与译文）`, "info");
+      }
+    } catch (err) {
+      console.warn("[DocuLab] 后台静默预识别跳过：", err && err.message ? err.message : err);
+    } finally {
+      endAiTask(taskId);
+      _prefetchBusy = false;
+    }
+    return;
+  }
+
+  // Case B: Image sequence (same folder OR standalone root-level images)
+  if (!state.viewer.isPdf) {
+    const nextDoc = getNextSiblingImageDoc(curDoc);
+    if (!nextDoc) return;
+
+    const listSegs = Array.isArray(nextDoc.segments) ? nextDoc.segments : [];
+    const listHasOrig = listSegs.some((s) => Boolean((s.original || "").trim()));
+    const listHasTrans = listSegs.some((s) => Boolean((s.translation || "").trim()));
+    if (listHasOrig && listHasTrans) return;
+
+    const key = `doc:${nextDoc.id}:ocr_tr`;
+    if (_prefetchDoneKeys.has(key)) return;
+
+    _prefetchBusy = true;
+    const nextTitle = nextDoc.title || nextDoc.filename || "下一张图片";
+    const taskId = beginAiTask(`预识别并翻译中：${nextTitle}`, nextDoc.id, true);
+    try {
+      const detail = await api(`/api/documents/${encodeURIComponent(nextDoc.id)}`);
+      const fullNext = detail && detail.document;
+      const fullSegs = (fullNext && fullNext.segments) || [];
+      const hasOrig = fullSegs.some((s) => Boolean((s.original || "").trim()));
+      const hasTrans = fullSegs.some((s) => Boolean((s.translation || "").trim()));
+      if (hasOrig && hasTrans) {
+        _prefetchDoneKeys.add(key);
+        return;
+      }
+
+      // v3.6.7: 对图片档案始终直接调用视觉大模型执行完整「识别并对照翻译」（等同点击一键识别并对照翻译），
+      // 避免基于先前粗糙 OCR 文本直接翻译导致误差传递。
+      const nextDocType = (fullNext && fullNext.doc_type) || docType;
+      const prevContext = buildPrefetchPrevContext(curDoc, false, null);
+      const imgData = await renderImageUrlToOptimizedB64(
+        `/api/documents/${encodeURIComponent(nextDoc.id)}/file?t=${nextDoc.updated_at || Date.now()}`,
+        nextDocType
+      );
+      if (!imgData || !imgData.b64) return;
+      const data = await api("/api/ai/ocr", {
+        method: "POST",
+        body: JSON.stringify({
+          document_id: nextDoc.id,
+          image_b64: imgData.b64,
+          image_mime: imgData.mime,
+          doc_type: nextDocType,
+          source_lang: sourceLang,
+          target_lang: targetLang,
+          style,
+          include_translation: true,
+          append: false,
+          pdf_page: null,
+          source_ref: nextDoc.filename || nextDoc.title,
+          prev_context: prevContext,
+          source_prompt: ((fullNext && fullNext.source_prompt) || sourcePrompt || "").trim(),
+        }),
+      });
+      _prefetchDoneKeys.add(key);
+      if (data && data.document) {
+        syncCompletedDocInList(data.document);
+        if (String(state.currentDocId) === String(nextDoc.id) && state.currentDoc) {
+          const curHasTrans = (state.currentDoc.segments || []).some((s) => Boolean((s.translation || "").trim()));
+          if (!curHasTrans) {
+            state.currentDoc = data.document;
+            state.activeSegIndex = Math.max(0, (data.document.segments || []).length - 1);
+            renderCurrentDocument({ preserveViewer: true });
+          }
+        }
+        toast(`后台已备好下一张：${nextTitle}`, "info");
+      }
+    } catch (err) {
+      console.warn("[DocuLab] 后台静默预识别跳过：", err && err.message ? err.message : err);
+    } finally {
+      endAiTask(taskId);
+      _prefetchBusy = false;
+    }
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const chk = $("#chkPrefetchNextPage");
+  if (!chk) return;
+  try {
+    chk.checked = localStorage.getItem(PREFETCH_STORAGE_KEY) === "1";
+  } catch (_) {
+    chk.checked = false;
+  }
+  chk.addEventListener("change", () => {
+    try {
+      localStorage.setItem(PREFETCH_STORAGE_KEY, chk.checked ? "1" : "0");
+    } catch (_) {}
+    if (chk.checked) {
+      toast("已开启翻页后台静默预识别并翻译（停顿约 2.5 秒后自动处理下一页）", "info");
+      scheduleSilentNextPagePrefetch(800);
+    } else {
+      if (_prefetchTimer) { clearTimeout(_prefetchTimer); _prefetchTimer = null; }
+      toast("已关闭翻页后台静默预识别", "info");
+    }
+  });
+});
+
+
+/* ==================== v3.6.8 macOS Golden Gate Glass/Solid Mode Toggle ==================== */
+const GLASS_MODE_KEY = "doculab_glass_mode";
+function applyGlassMode(mode) {
+  const isSolid = mode === "solid";
+  document.body.dataset.glass = isSolid ? "solid" : "glass";
+  const lbl = $("#glassModeLabel");
+  if (lbl) lbl.textContent = isSolid ? "静谧实底" : "标准玻璃";
+}
+document.addEventListener("DOMContentLoaded", () => {
+  let saved = "glass";
+  try { saved = localStorage.getItem(GLASS_MODE_KEY) || "glass"; } catch (_) {}
+  applyGlassMode(saved);
+  const btn = $("#btnGlassToggle");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      const next = document.body.dataset.glass === "solid" ? "glass" : "solid";
+      try { localStorage.setItem(GLASS_MODE_KEY, next); } catch (_) {}
+      applyGlassMode(next);
+      toast(next === "solid" ? "已切换为「静谧实底」护眼材质" : "已切换为「标准玻璃」macOS Golden Gate 质感", "info");
+    });
+  }
+});
+
+
+/* ==================== v3.7.0 Storage Management & One-Click ZIP Self-Updater ==================== */
+function formatStorageBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+async function loadStorageInfo() {
+  try {
+    const info = await api("/api/system/storage");
+    state.storageInfo = info;
+    const isFrozen = Boolean(info.is_frozen);
+    if ($("#btnImportUpdateZip")) $("#btnImportUpdateZip").classList.toggle("hidden", isFrozen);
+    if ($("#btnDownloadInstaller")) $("#btnDownloadInstaller").classList.toggle("hidden", !isFrozen);
+    if ($("#btnAboutImportUpdateZip")) $("#btnAboutImportUpdateZip").classList.toggle("hidden", isFrozen);
+    if ($("#btnAboutDownloadInstaller")) $("#btnAboutDownloadInstaller").classList.toggle("hidden", !isFrozen);
+    if (info.needs_onboarding_import && !state._onboardingShown) {
+      state._onboardingShown = true;
+      setTimeout(() => {
+        if ($("#onboardingImportModal")) $("#onboardingImportModal").classList.remove("hidden");
+      }, 450);
+    }
+    if ($("#storageDataDirText")) {
+      $("#storageDataDirText").textContent = info.data_dir || "—";
+      $("#storageDataDirText").title = info.data_dir || "";
+    }
+    if ($("#storageSizeHint")) {
+      const totalBytes = (info.db_size_bytes || 0) + (info.uploads_size_bytes || 0);
+      $("#storageSizeHint").textContent = `文献附件 ${info.uploads_count || 0} 个 · 共 ${formatStorageBytes(totalBytes)}`;
+    }
+    if ($("#changeDirCurrentText")) {
+      $("#changeDirCurrentText").textContent = info.data_dir || "—";
+    }
+    const bar = $("#legacyCleanupBar");
+    const txt = $("#legacyCleanupText");
+    const cleanBtn = $("#btnCleanupLegacyData");
+    const hasCleanable = Boolean(info.legacy_data_exists || info.obsolete_db_exists);
+    if (bar && txt) {
+      if (hasCleanable) {
+        const sizeStr = formatStorageBytes(info.cleanable_total_bytes || 0);
+        const parts = [];
+        if (info.legacy_data_exists) parts.push("旧版程序内 data/ 备份目录");
+        if (info.obsolete_db_exists) parts.push("旧版遗留数据库文件");
+        if (info.legacy_has_more_data) {
+          const miss = Array.isArray(info.legacy_missing_projects) && info.legacy_missing_projects.length
+            ? `（含当前库未收录项目：${info.legacy_missing_projects.slice(0, 4).join("、")}）`
+            : "";
+          txt.textContent = `⚠️ 安全提示：检测到旧版备份（${info.legacy_projects_count || 0} 个项目 / ${info.legacy_documents_count || 0} 篇文献）比当前库（${info.active_projects_count || 0} 个项目 / ${info.active_documents_count || 0} 篇文献）数据更完整${miss}，已自动禁用清理！建议先点「更改目录」接入旧目录核对。`;
+          if (cleanBtn) {
+            cleanBtn.disabled = true;
+            cleanBtn.textContent = "已安全拦截";
+          }
+        } else {
+          txt.textContent = `检测到 ${parts.join(" 与 ")}（共占用 ${sizeStr}；当前库 ${info.active_projects_count || 0} 个项目 / ${info.active_documents_count || 0} 篇文献）。清理将移入系统废纸篓/回收站，随时可还原。`;
+          if (cleanBtn) {
+            cleanBtn.disabled = false;
+            cleanBtn.textContent = "移入废纸篓";
+          }
+        }
+        bar.classList.remove("hidden");
+        if ($("#settingsGeneralDot")) $("#settingsGeneralDot").classList.remove("hidden");
+        if (!state._legacyCleanupPrompted && (info.cleanable_total_bytes || 0) > 0) {
+          state._legacyCleanupPrompted = true;
+          setTimeout(() => {
+            if (info.legacy_has_more_data) {
+              toast("检测到旧版目录包含更多项目或文献，请前往「平台设置 → 常规与升级」核对，系统已自动保护防止误删。", "info", 6500);
+            } else {
+              toast(`旧版数据已迁移完成，原有备份占用 ${sizeStr}，可前往「平台设置 → 常规与升级」移入废纸篓释放空间。`, "info", 5500);
+            }
+          }, 3800);
+        }
+      } else {
+        bar.classList.add("hidden");
+        if ($("#settingsGeneralDot")) $("#settingsGeneralDot").classList.add("hidden");
+      }
+    }
+  } catch (_) {}
+}
+
+async function openDataDirInOS() {
+  try {
+    await api("/api/system/open-data-dir", { method: "POST", body: JSON.stringify({}) });
+  } catch (e) {
+    toast(`打开目录失败：${e.message}`, "error");
+  }
+}
+
+async function handleZipUpgradeFile(file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith(".zip")) {
+    toast("请选择 .zip 格式的 DocuLab 升级包", "error");
+    return;
+  }
+  const ok = confirm(`确定要使用「${file.name}」进行一键升级吗？\n\n升级前系统会自动备份当前数据库，替换程序文件后自动重启并回到当前阅读位置（您的所有文献与笔记不会受影响）。`);
+  if (!ok) return;
+
+  saveLastSession(true);
+  if ($("#aboutModal")) $("#aboutModal").classList.add("hidden");
+  showLoading("正在校验升级包并自动备份数据库...");
+  try {
+    const resp = await fetch("/api/system/update-from-zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: file,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error || `升级失败 (HTTP ${resp.status})`);
+    }
+    const targetVer = data.target_version || "新版本";
+    showLoading(`自动备份完成，正在升级至 v${targetVer} 并重启服务，请稍候...`);
+
+    await new Promise((r) => setTimeout(r, 1500));
+    const deadline = Date.now() + 35000;
+    let recovered = false;
+    while (Date.now() < deadline) {
+      try {
+        const hr = await fetch(`/api/health?t=${Date.now()}`, { cache: "no-store" });
+        if (hr.ok) {
+          const hd = await hr.json().catch(() => ({}));
+          if (hd && hd.app === "DocuLab") {
+            recovered = true;
+            break;
+          }
+        }
+      } catch (_) {}
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    if (recovered) {
+      showLoading(`已成功升级至 v${targetVer}，正在刷新界面...`);
+      setTimeout(() => window.location.reload(), 350);
+    } else {
+      hideLoading();
+      toast("新版本启动耗时较长，请手动刷新浏览器页面或点击桌面图标重新打开。", "info", 6000);
+    }
+  } catch (e) {
+    hideLoading();
+    toast(e.message || "一键升级失败", "error", 5000);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  if ($("#btnOpenDataDir")) $("#btnOpenDataDir").addEventListener("click", openDataDirInOS);
+  if ($("#btnAboutOpenDataDir")) $("#btnAboutOpenDataDir").addEventListener("click", openDataDirInOS);
+
+  const triggerZipPicker = () => {
+    const inp = $("#updateZipFileInput");
+    if (inp) {
+      inp.value = "";
+      inp.click();
+    }
+  };
+  if ($("#btnImportUpdateZip")) $("#btnImportUpdateZip").addEventListener("click", triggerZipPicker);
+  if ($("#btnAboutImportUpdateZip")) $("#btnAboutImportUpdateZip").addEventListener("click", triggerZipPicker);
+  if ($("#updateZipFileInput")) {
+    $("#updateZipFileInput").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) handleZipUpgradeFile(f);
+    });
+  }
+
+  const closeChangeDir = () => {
+    if ($("#changeDataDirModal")) $("#changeDataDirModal").classList.add("hidden");
+  };
+  if ($("#btnChangeDataDir")) {
+    $("#btnChangeDataDir").addEventListener("click", async () => {
+      await loadStorageInfo();
+      if ($("#newDataDirInput")) $("#newDataDirInput").value = "";
+      if ($("#changeDataDirModal")) $("#changeDataDirModal").classList.remove("hidden");
+    });
+  }
+  if ($("#btnCloseChangeDataDir")) $("#btnCloseChangeDataDir").addEventListener("click", closeChangeDir);
+  if ($("#btnCancelChangeDataDir")) $("#btnCancelChangeDataDir").addEventListener("click", closeChangeDir);
+  if ($("#btnPickNewDataDir")) {
+    $("#btnPickNewDataDir").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/system/pick-folder", {
+          method: "POST",
+          body: JSON.stringify({ prompt: "请选择新的 DocuLab 数据存储目录" }),
+        });
+        if (res && res.ok && res.path && $("#newDataDirInput")) {
+          $("#newDataDirInput").value = res.path;
+        }
+      } catch (e) {
+        toast(`打开文件夹选择器失败：${e.message}`, "error");
+      }
+    });
+  }
+  if ($("#btnCleanupLegacyData")) {
+    $("#btnCleanupLegacyData").addEventListener("click", async () => {
+      const info = state.storageInfo || {};
+      const sizeStr = formatStorageBytes(info.cleanable_total_bytes || 0);
+      const detailLines = [];
+      if (info.legacy_data_exists && info.legacy_data_dir) detailLines.push(`· 旧版程序内目录：${info.legacy_data_dir}`);
+      if (info.obsolete_db_exists) detailLines.push("· 当前数据目录中的旧版遗留数据库文件");
+      if (info.legacy_has_more_data) {
+        toast("旧版数据库包含更多项目或文献，系统已自动拦截清理以保护数据！", "error", 5000);
+        return;
+      }
+      const cmpLine = `当前正在使用：${info.active_projects_count || 0} 个项目 / ${info.active_documents_count || 0} 篇文献\n旧版备份包含：${info.legacy_projects_count || 0} 个项目 / ${info.legacy_documents_count || 0} 篇文献`;
+      const ok = confirm(`确认将以下旧版冗余数据移入系统废纸篓 / 回收站（约 ${sizeStr}）吗？\n\n${detailLines.join("\n")}\n\n${cmpLine}\n\n（非永久删除：系统会先在 backups/ 留存一份压缩备份，再移入系统废纸篓/回收站，随时可还原。）`);
+      if (!ok) return;
+      showLoading("正在备份并将旧版冗余数据移入废纸篓...");
+      try {
+        const res = await api("/api/system/cleanup-legacy-data", { method: "POST", body: JSON.stringify({}) });
+        await loadStorageInfo();
+        toast(`已将旧版冗余数据移入系统废纸篓/回收站（约 ${formatStorageBytes(res.freed_bytes || 0)}），清空废纸篓前随时可还原。`, "success", 5000);
+      } catch (e) {
+        toast(e.message || "清理失败", "error", 4500);
+      } finally {
+        hideLoading();
+      }
+    });
+  }
+
+  if ($("#btnConfirmChangeDataDir")) {
+    $("#btnConfirmChangeDataDir").addEventListener("click", async () => {
+      const newDir = ($("#newDataDirInput") ? $("#newDataDirInput").value : "").trim();
+      if (!newDir) {
+        toast("请先选择或输入新的数据目录路径", "error");
+        return;
+      }
+      showLoading("正在切换并安全迁移数据目录...");
+      try {
+        const res = await api("/api/system/change-data-dir", {
+          method: "POST",
+          body: JSON.stringify({ new_dir: newDir, mode: "auto" }),
+        });
+        closeChangeDir();
+        await Promise.all([loadProviders(), loadSettings(), loadProjects(), loadStorageInfo()]);
+        if (state.projects.length) {
+          state.currentProjectId = state.projects[0].id;
+          state.selectedProjectEditId = state.currentProjectId;
+        } else {
+          state.currentProjectId = null;
+        }
+        renderProjectSelect();
+        renderProvidersView();
+        await loadDocuments();
+        const verb = res.action === "attached" ? "已直接接入已有数据目录" : (res.action === "unchanged" ? "当前已在该目录" : "已完成数据迁移并切换至");
+        toast(`${verb}：${res.data_dir}`, "success", 4500);
+      } catch (e) {
+        toast(e.message || "切换数据目录失败", "error", 4500);
+      } finally {
+        hideLoading();
+      }
+    });
+  }
+});
+
+function switchSettingsSubtab(tabName) {
+  const isGeneral = tabName === "general";
+  $$("#settingsSubtabs .settings-subtab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.settingsTab === (isGeneral ? "general" : "models"));
+  });
+  if ($("#settingsPaneModels")) $("#settingsPaneModels").classList.toggle("hidden", isGeneral);
+  if ($("#settingsPaneGeneral")) $("#settingsPaneGeneral").classList.toggle("hidden", !isGeneral);
+  if ($("#settingsModelsTopbarRight")) $("#settingsModelsTopbarRight").classList.toggle("hidden", isGeneral);
+  if ($("#settingsGeneralTopbarRight")) $("#settingsGeneralTopbarRight").classList.toggle("hidden", !isGeneral);
+  if (isGeneral && typeof loadStorageInfo === "function") loadStorageInfo();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  $$("#settingsSubtabs .settings-subtab").forEach((btn) => {
+    btn.addEventListener("click", () => switchSettingsSubtab(btn.dataset.settingsTab));
+  });
+});
+
+async function openLegacyImportFlow() {
+  try {
+    const pick = await api("/api/system/pick-folder", {
+      method: "POST",
+      body: JSON.stringify({ prompt: "请选择旧版 DocuLab 文件夹（或其内部的 data 文件夹）" }),
+    });
+    if (!pick || !pick.ok || !pick.path) return;
+    const ok = confirm(
+      `确认从以下旧版目录导入研究数据吗？\n\n${pick.path}\n\n` +
+      `· 系统会自动备份当前库后安全迁入旧版项目、文献与扫描原件；\n` +
+      `· 原旧版文件夹完整保留，绝不删除任何文件。`
+    );
+    if (!ok) return;
+    if ($("#onboardingImportModal")) $("#onboardingImportModal").classList.add("hidden");
+    showLoading("正在安全导入旧版 DocuLab 数据库与扫描原件...");
+    try {
+      const res = await api("/api/system/import-legacy-dir", {
+        method: "POST",
+        body: JSON.stringify({ source_dir: pick.path }),
+      });
+      await Promise.all([loadProviders(), loadSettings(), loadProjects(), loadStorageInfo()]);
+      if (state.projects.length) {
+        state.currentProjectId = state.projects[0].id;
+        state.selectedProjectEditId = state.currentProjectId;
+      }
+      renderProjectSelect();
+      renderProvidersView();
+      updateSidebarModelStatus();
+      await loadDocuments();
+      toast(
+        `旧版数据导入完成！已迁入 ${res.imported_projects || 0} 个项目、${res.imported_documents || 0} 篇文献` +
+        (res.copied_uploads ? `、${res.copied_uploads} 个扫描原件` : "") + `（原目录未作改动）。`,
+        "success",
+        6000
+      );
+    } finally {
+      hideLoading();
+    }
+  } catch (e) {
+    toast(e.message || "导入旧版数据失败", "error", 5500);
+  }
+}
+
+async function dismissOnboardingModal() {
+  if ($("#onboardingImportModal")) $("#onboardingImportModal").classList.add("hidden");
+  try {
+    await api("/api/system/dismiss-onboarding", { method: "POST", body: JSON.stringify({}) });
+  } catch (_) {}
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const openReleasesPage = () => {
+    const url = (state.storageInfo && state.storageInfo.releases_url) || "";
+    if (url) window.open(url, "_blank", "noopener");
+  };
+  if ($("#btnDownloadInstaller")) $("#btnDownloadInstaller").addEventListener("click", openReleasesPage);
+  if ($("#btnAboutDownloadInstaller")) $("#btnAboutDownloadInstaller").addEventListener("click", openReleasesPage);
+  if ($("#btnImportLegacyDir")) $("#btnImportLegacyDir").addEventListener("click", openLegacyImportFlow);
+  if ($("#btnOnboardingImportLegacy")) $("#btnOnboardingImportLegacy").addEventListener("click", openLegacyImportFlow);
+  if ($("#btnOnboardingStartFresh")) $("#btnOnboardingStartFresh").addEventListener("click", dismissOnboardingModal);
+  if ($("#btnCloseOnboarding")) $("#btnCloseOnboarding").addEventListener("click", dismissOnboardingModal);
+});

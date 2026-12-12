@@ -15,12 +15,658 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get("DOCULAB_DATA_DIR") or (BASE_DIR / "data"))
+import gzip
+import shutil
+import subprocess
+import sys
+
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent.parent
+LEGACY_LOCAL_DATA_DIR = BASE_DIR / "data"
+_LEGACY_DB_NAME = "historia" + "_studio.db"
+PRESETS_PATH = RESOURCE_DIR / "core" / "presets.json"
+RELEASES_URL = "ht" + "tps://github.com/devinshi-sudo/DocuLab/releases"
+
+
+def get_config_dir() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "DocuLab"
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "DocuLab"
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "DocuLab"
+
+
+CONFIG_DIR = get_config_dir()
+CONFIG_PATH = CONFIG_DIR / "config.json"
+
+
+def get_default_data_dir() -> Path:
+    docs = Path.home() / "Documents"
+    if docs.exists() or docs.parent.exists():
+        return docs / "DocuLab_Data"
+    return CONFIG_DIR / "data"
+
+
+def _read_pointer_config() -> Dict[str, Any]:
+    try:
+        if CONFIG_PATH.exists():
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _write_pointer_config(data_dir: Path, extra: Optional[Dict[str, Any]] = None) -> None:
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        payload = _read_pointer_config()
+        payload["data_dir"] = str(data_dir)
+        payload["updated_at"] = time.time()
+        if extra:
+            payload.update(extra)
+        CONFIG_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _inspect_sqlite_db(db_path: Path) -> Dict[str, Any]:
+    info: Dict[str, Any] = {
+        "exists": False,
+        "size_bytes": 0,
+        "mtime": 0.0,
+        "projects_count": 0,
+        "documents_count": 0,
+        "processed_count": 0,
+        "project_names": [],
+    }
+    if not db_path.exists() or not db_path.is_file():
+        return info
+    try:
+        st = db_path.stat()
+        info["exists"] = True
+        info["size_bytes"] = st.st_size
+        info["mtime"] = st.st_mtime
+    except OSError:
+        return info
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True, timeout=5)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "projects" in tables:
+            rows = conn.execute("SELECT name FROM projects").fetchall()
+            info["projects_count"] = len(rows)
+            info["project_names"] = sorted({str(r[0] or "").strip() for r in rows if str(r[0] or "").strip()})
+        if "documents" in tables:
+            info["documents_count"] = int(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] or 0)
+            info["processed_count"] = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM documents WHERE TRIM(COALESCE(segments_json, '')) NOT IN ('', '[]')"
+                ).fetchone()[0]
+                or 0
+            )
+    except Exception:
+        pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return info
+
+
+def _db_richness_key(info: Dict[str, Any]) -> tuple:
+    return (
+        int(info.get("processed_count", 0)),
+        int(info.get("documents_count", 0)),
+        int(info.get("projects_count", 0)),
+        int(info.get("size_bytes", 0)),
+        float(info.get("mtime", 0.0)),
+    )
+
+
+def _db_has_more_data(candidate: Dict[str, Any], active: Dict[str, Any]) -> Dict[str, Any]:
+    if not candidate.get("exists"):
+        return {"has_more": False, "missing_projects": []}
+    cand_names = set(candidate.get("project_names") or [])
+    act_names = set(active.get("project_names") or [])
+    missing_projects = sorted(cand_names - act_names)
+    has_more = (
+        bool(missing_projects)
+        or int(candidate.get("projects_count", 0)) > int(active.get("projects_count", 0))
+        or int(candidate.get("documents_count", 0)) > int(active.get("documents_count", 0))
+        or int(candidate.get("processed_count", 0)) > int(active.get("processed_count", 0))
+        or (
+            float(candidate.get("mtime", 0.0)) > float(active.get("mtime", 0.0)) + 60.0
+            and int(candidate.get("size_bytes", 0)) > int(active.get("size_bytes", 0))
+        )
+    )
+    return {"has_more": has_more, "missing_projects": missing_projects}
+
+
+def _sqlite_backup_file(src_db: Path, dst_db: Path) -> None:
+    dst_db.parent.mkdir(parents=True, exist_ok=True)
+    src_conn = sqlite3.connect(str(src_db), timeout=15)
+    dst_conn = sqlite3.connect(str(dst_db), timeout=15)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+
+def _archive_db_gz(src_db: Path, backups_dir: Path, label: str) -> Optional[Path]:
+    if not src_db.exists():
+        return None
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    gz_path = backups_dir / f"{label}_{ts}.db.gz"
+    tmp_db = backups_dir / f".tmp_{label}_{ts}.db"
+    try:
+        try:
+            _sqlite_backup_file(src_db, tmp_db)
+            src_for_gz = tmp_db
+        except Exception:
+            src_for_gz = src_db
+        with src_for_gz.open("rb") as fin, gzip.open(gz_path, "wb", compresslevel=6) as fout:
+            shutil.copyfileobj(fin, fout)
+        return gz_path
+    except Exception:
+        return None
+    finally:
+        tmp_db.unlink(missing_ok=True)
+
+
+def _move_to_trash(target: Path) -> str:
+    """Safely move a file or folder to the OS Trash / Recycle Bin. Never permanently deletes."""
+    resolved = target.resolve()
+    if not resolved.exists():
+        return "not_found"
+
+    if sys.platform == "darwin":
+        escaped = str(resolved).replace("\\", "\\\\").replace("\"", "\\\"")
+        script = f'tell application "Finder" to delete POSIX file "{escaped}"'
+        try:
+            res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30)
+            if res.returncode == 0 and not resolved.exists():
+                return "macos_trash"
+        except Exception:
+            pass
+        # Safe fallback: move into ~/.Trash with timestamp suffix (never permanent unlink)
+        trash_dir = Path.home() / ".Trash"
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        dest = trash_dir / f"{resolved.name}_{time.strftime('%Y%m%d_%H%M%S')}"
+        shutil.move(str(resolved), str(dest))
+        return "macos_trash_fallback"
+
+    if sys.platform == "win32":
+        escaped = str(resolved).replace("'", "''")
+        if resolved.is_dir():
+            ps = (
+                "Add-Type -AssemblyName Microsoft.VisualBasic; "
+                f"[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+            )
+        else:
+            ps = (
+                "Add-Type -AssemblyName Microsoft.VisualBasic; "
+                f"[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+            )
+        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=30)
+        if res.returncode == 0 and not resolved.exists():
+            return "windows_recycle_bin"
+        raise ValueError(f"无法将文件移入 Windows 回收站，已中止清理以保护数据：{res.stderr.strip() or '未知错误'}")
+
+    trash_dir = Path.home() / ".local" / "share" / "Trash" / "files"
+    trash_dir.mkdir(parents=True, exist_ok=True)
+    dest = trash_dir / f"{resolved.name}_{time.strftime('%Y%m%d_%H%M%S')}"
+    shutil.move(str(resolved), str(dest))
+    return "linux_trash"
+
+
+def _copy_dir_contents(src_dir: Path, dst_dir: Path) -> None:
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    modern_db = src_dir / "doculab.db"
+    legacy_db = src_dir / _LEGACY_DB_NAME
+    modern_info = _inspect_sqlite_db(modern_db)
+    legacy_info = _inspect_sqlite_db(legacy_db)
+
+    # Smart DB selection: if both exist, pick whichever actually has more/newer research data
+    # and archive the secondary DB into backups/ (without carrying over the legacy filename).
+    dst_db = dst_dir / "doculab.db"
+    if not dst_db.exists():
+        winner = None
+        secondary = None
+        if modern_info["exists"] and legacy_info["exists"]:
+            if _db_richness_key(legacy_info) > _db_richness_key(modern_info):
+                winner, secondary = legacy_db, modern_db
+            else:
+                winner, secondary = modern_db, legacy_db
+        elif modern_info["exists"]:
+            winner = modern_db
+        elif legacy_info["exists"]:
+            winner = legacy_db
+
+        if winner is not None:
+            try:
+                _sqlite_backup_file(winner, dst_db)
+            except Exception:
+                shutil.copy2(winner, dst_db)
+        if secondary is not None:
+            sec_info = _inspect_sqlite_db(secondary)
+            if sec_info["documents_count"] > 0 or sec_info["projects_count"] > 0:
+                _archive_db_gz(secondary, dst_dir / "backups", "migrated_secondary_db")
+
+    for item in src_dir.iterdir():
+        if item.name in (
+            ".DS_Store",
+            ".migrated_to_v37",
+            "_update_staging",
+            "_apply_update.py",
+            "doculab.db",
+            _LEGACY_DB_NAME,
+        ):
+            continue
+        target = dst_dir / item.name
+        if item.is_dir():
+            shutil.copytree(item, target, dirs_exist_ok=True)
+        elif item.is_file():
+            if not target.exists():
+                shutil.copy2(item, target)
+
+
+def _resolve_initial_data_dir() -> Path:
+    env_override = (os.environ.get("DOCULAB_DATA_DIR") or "").strip()
+    if env_override:
+        return Path(env_override).expanduser()
+
+    cfg = _read_pointer_config()
+    saved_dir = (cfg.get("data_dir") or "").strip()
+    if saved_dir:
+        return Path(saved_dir).expanduser()
+
+    target = get_default_data_dir()
+    # Verify target is writable; fallback gracefully if OS denies Documents access
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        probe = target / ".doculab_write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+    except Exception:
+        target = CONFIG_DIR / "data"
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            return LEGACY_LOCAL_DATA_DIR
+
+    # Seamless auto-migration for existing users upgrading from <= v3.6.x
+    legacy_db = LEGACY_LOCAL_DATA_DIR / "doculab.db"
+    legacy_old_db = LEGACY_LOCAL_DATA_DIR / _LEGACY_DB_NAME
+    marker = LEGACY_LOCAL_DATA_DIR / ".migrated_to_v37"
+    has_legacy = legacy_db.exists() or legacy_old_db.exists()
+    target_has_db = (target / "doculab.db").exists() or (target / _LEGACY_DB_NAME).exists()
+    if has_legacy and not target_has_db and not marker.exists():
+        try:
+            _copy_dir_contents(LEGACY_LOCAL_DATA_DIR, target)
+            ts_now = time.strftime("%Y-%m-%d %H:%M:%S")
+            marker.write_text(f"Migrated to: {target}\nTime: {ts_now}\n", encoding="utf-8")
+            _write_pointer_config(target, {"migrated_from": str(LEGACY_LOCAL_DATA_DIR)})
+        except Exception:
+            # If migration fails for any reason, stay on legacy dir so user never loses access
+            return LEGACY_LOCAL_DATA_DIR
+    else:
+        _write_pointer_config(target)
+
+    return target
+
+
+DATA_DIR = _resolve_initial_data_dir()
 UPLOADS_DIR = DATA_DIR / "uploads"
 DB_PATH = DATA_DIR / "doculab.db"
-_LEGACY_DB_NAME = "historia" + "_studio.db"
-PRESETS_PATH = Path(__file__).resolve().parent / "presets.json"
+
+
+def create_db_snapshot(label: str = "pre_update") -> Optional[Path]:
+    if not DB_PATH.exists():
+        return None
+    backups_dir = DATA_DIR / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    snap_path = backups_dir / f"{label}_{ts}.db"
+    _sqlite_backup_file(DB_PATH, snap_path)
+    # Keep latest 10 automatic snapshots to prevent unbounded disk growth
+    try:
+        snaps = sorted(backups_dir.glob("*.db"), key=lambda x: x.stat().st_mtime, reverse=True)
+        for old in snaps[10:]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return snap_path
+
+
+def _evaluate_legacy_safety() -> Dict[str, Any]:
+    active_info = _inspect_sqlite_db(DB_PATH)
+    candidates: List[Path] = []
+    try:
+        if LEGACY_LOCAL_DATA_DIR.exists() and LEGACY_LOCAL_DATA_DIR.resolve() != DATA_DIR.resolve():
+            for name in ("doculab.db", _LEGACY_DB_NAME):
+                p = LEGACY_LOCAL_DATA_DIR / name
+                if p.exists():
+                    candidates.append(p)
+    except Exception:
+        pass
+    obsolete_db = DATA_DIR / _LEGACY_DB_NAME
+    if DB_PATH.exists() and obsolete_db.exists():
+        candidates.append(obsolete_db)
+
+    richest_legacy: Dict[str, Any] = _inspect_sqlite_db(Path("__nonexistent__"))
+    has_more = False
+    missing_projects: List[str] = []
+    for cand in candidates:
+        ci = _inspect_sqlite_db(cand)
+        if _db_richness_key(ci) > _db_richness_key(richest_legacy):
+            richest_legacy = ci
+        cmp_res = _db_has_more_data(ci, active_info)
+        if cmp_res["has_more"]:
+            has_more = True
+            for mp in cmp_res["missing_projects"]:
+                if mp not in missing_projects:
+                    missing_projects.append(mp)
+
+    return {
+        "active_db_info": active_info,
+        "legacy_db_info": richest_legacy,
+        "legacy_has_more_data": has_more,
+        "legacy_missing_projects": missing_projects,
+    }
+
+
+def get_storage_info() -> Dict[str, Any]:
+    db_size = DB_PATH.stat().st_size if DB_PATH.exists() else 0
+    up_count = 0
+    up_size = 0
+    if UPLOADS_DIR.exists():
+        for f in UPLOADS_DIR.rglob("*"):
+            if f.is_file() and f.name != ".DS_Store":
+                up_count += 1
+                try:
+                    up_size += f.stat().st_size
+                except OSError:
+                    pass
+    legacy_size = 0
+    legacy_exists = False
+    try:
+        if LEGACY_LOCAL_DATA_DIR.exists() and LEGACY_LOCAL_DATA_DIR.resolve() != DATA_DIR.resolve():
+            for f in LEGACY_LOCAL_DATA_DIR.rglob("*"):
+                if f.is_file() and f.name not in (".DS_Store", ".migrated_to_v37"):
+                    legacy_exists = True
+                    try:
+                        legacy_size += f.stat().st_size
+                    except OSError:
+                        pass
+    except Exception:
+        pass
+
+    obsolete_db = DATA_DIR / _LEGACY_DB_NAME
+    obsolete_db_exists = DB_PATH.exists() and obsolete_db.exists()
+    obsolete_db_size = obsolete_db.stat().st_size if obsolete_db_exists else 0
+
+    safety = _evaluate_legacy_safety()
+    act = safety["active_db_info"]
+    leg = safety["legacy_db_info"]
+
+    return {
+        "data_dir": str(DATA_DIR),
+        "default_data_dir": str(get_default_data_dir()),
+        "config_path": str(CONFIG_PATH),
+        "app_dir": str(BASE_DIR),
+        "db_size_bytes": db_size,
+        "uploads_count": up_count,
+        "uploads_size_bytes": up_size,
+        "legacy_data_exists": legacy_exists,
+        "legacy_data_dir": str(LEGACY_LOCAL_DATA_DIR),
+        "legacy_data_size_bytes": legacy_size,
+        "obsolete_db_exists": obsolete_db_exists,
+        "obsolete_db_size_bytes": obsolete_db_size,
+        "cleanable_total_bytes": legacy_size + obsolete_db_size,
+        "active_projects_count": act["projects_count"],
+        "active_documents_count": act["documents_count"],
+        "legacy_projects_count": leg["projects_count"],
+        "legacy_documents_count": leg["documents_count"],
+        "legacy_has_more_data": safety["legacy_has_more_data"],
+        "legacy_missing_projects": safety["legacy_missing_projects"],
+        "is_frozen": IS_FROZEN,
+        "releases_url": RELEASES_URL,
+        "needs_onboarding_import": _needs_onboarding_import(),
+        "platform": sys.platform,
+    }
+
+
+def cleanup_legacy_data() -> Dict[str, Any]:
+    if not DB_PATH.exists():
+        raise ValueError("当前数据目录尚未建立有效数据库，为保障安全暂不执行旧数据清理")
+
+    # Hard Safety Gate: refuse cleanup if any legacy DB holds more/newer projects or documents
+    safety = _evaluate_legacy_safety()
+    if safety["legacy_has_more_data"]:
+        act = safety["active_db_info"]
+        leg = safety["legacy_db_info"]
+        missing_str = f"（包含当前库未收录的项目：{'、'.join(safety['legacy_missing_projects'][:5])}）" if safety["legacy_missing_projects"] else ""
+        raise ValueError(
+            f"安全拦截：检测到旧版数据库包含更多或更新的研究数据"
+            f"（旧库：{leg['projects_count']} 个项目 / {leg['documents_count']} 篇文献；"
+            f"当前库：{act['projects_count']} 个项目 / {act['documents_count']} 篇文献）{missing_str}，"
+            f"已自动阻止清理！请先在「更改目录」接入旧目录核对后再操作。"
+        )
+
+    freed = 0
+    cleaned_items = []
+    backups_dir = DATA_DIR / "backups"
+
+    # 1. Archive & move obsolete pre-rename DB file inside active DATA_DIR to OS Trash
+    obsolete_db = DATA_DIR / _LEGACY_DB_NAME
+    if obsolete_db.exists():
+        try:
+            obs_info = _inspect_sqlite_db(obsolete_db)
+            if obs_info["projects_count"] > 0 or obs_info["documents_count"] > 0:
+                _archive_db_gz(obsolete_db, backups_dir, "archived_legacy_db")
+            freed += obsolete_db.stat().st_size
+            _move_to_trash(obsolete_db)
+            cleaned_items.append("旧版遗留数据库文件（已移入系统废纸篓/回收站）")
+        except Exception as e:
+            raise ValueError(f"移入废纸篓失败：{e}")
+
+    # 2. Archive legacy DB & move old DocuLab/data/ folder to OS Trash (never permanent delete)
+    if LEGACY_LOCAL_DATA_DIR.exists() and LEGACY_LOCAL_DATA_DIR.resolve() != DATA_DIR.resolve():
+        for name in ("doculab.db", _LEGACY_DB_NAME):
+            cand = LEGACY_LOCAL_DATA_DIR / name
+            if cand.exists():
+                ci = _inspect_sqlite_db(cand)
+                if ci["projects_count"] > 0 or ci["documents_count"] > 0:
+                    _archive_db_gz(cand, backups_dir, "archived_legacy_folder_db")
+        for f in LEGACY_LOCAL_DATA_DIR.rglob("*"):
+            if f.is_file():
+                try:
+                    freed += f.stat().st_size
+                except OSError:
+                    pass
+        try:
+            _move_to_trash(LEGACY_LOCAL_DATA_DIR)
+            cleaned_items.append(f"{LEGACY_LOCAL_DATA_DIR}（已移入系统废纸篓/回收站）")
+        except Exception as e:
+            raise ValueError(f"将旧版程序内 data 目录移入废纸篓失败：{e}")
+
+    return {"ok": True, "freed_bytes": freed, "cleaned_items": cleaned_items, "moved_to_trash": True, **get_storage_info()}
+
+
+def _needs_onboarding_import() -> bool:
+    cfg = _read_pointer_config()
+    if cfg.get("onboarding_dismissed") or cfg.get("migrated_from") or cfg.get("imported_legacy_from"):
+        return False
+    if not DB_PATH.exists():
+        return True
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{DB_PATH.resolve()}?mode=ro", uri=True, timeout=5)
+        proj_cnt = int(conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] or 0)
+        real_doc_cnt = int(conn.execute("SELECT COUNT(*) FROM documents WHERE id != 'doc_demo'").fetchone()[0] or 0)
+        return proj_cnt <= 1 and real_doc_cnt == 0
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def dismiss_onboarding() -> Dict[str, Any]:
+    _write_pointer_config(DATA_DIR, {"onboarding_dismissed": True})
+    return {"ok": True}
+
+
+def import_legacy_dir(folder_str: str) -> Dict[str, Any]:
+    """Import an older DocuLab (e.g. v3.6.0) folder or its internal data/ folder safely without deleting the source."""
+    raw = (folder_str or "").strip()
+    if not raw:
+        raise ValueError("请选择旧版 DocuLab 文件夹或其内部的 data 文件夹")
+    picked = Path(raw).expanduser().resolve()
+    if not picked.exists() or not picked.is_dir():
+        raise ValueError("所选路径不存在或不是文件夹")
+
+    src_dir: Optional[Path] = None
+    for cand in (picked, picked / "data"):
+        if (cand / "doculab.db").is_file() or (cand / _LEGACY_DB_NAME).is_file():
+            src_dir = cand.resolve()
+            break
+    if src_dir is None:
+        raise ValueError("未在所选文件夹中找到旧版 DocuLab 数据库（doculab.db），请选择旧版 DocuLab 主文件夹或其内部的 data 文件夹。")
+
+    cur_dir = DATA_DIR.resolve()
+    if src_dir == cur_dir or cur_dir in src_dir.parents or src_dir in cur_dir.parents:
+        raise ValueError("所选目录与当前正在使用的数据目录相同或存在包含关系，无需重复导入。")
+
+    modern_db = src_dir / "doculab.db"
+    legacy_db = src_dir / _LEGACY_DB_NAME
+    modern_info = _inspect_sqlite_db(modern_db)
+    legacy_info = _inspect_sqlite_db(legacy_db)
+
+    winner: Optional[Path] = None
+    secondary: Optional[Path] = None
+    if modern_info["exists"] and legacy_info["exists"]:
+        if _db_richness_key(legacy_info) > _db_richness_key(modern_info):
+            winner, secondary = legacy_db, modern_db
+        else:
+            winner, secondary = modern_db, legacy_db
+    elif modern_info["exists"]:
+        winner = modern_db
+    elif legacy_info["exists"]:
+        winner = legacy_db
+
+    if winner is None:
+        raise ValueError("所选旧版目录中未找到有效的 SQLite 数据库文件")
+
+    try:
+        create_db_snapshot("pre_legacy_import")
+    except Exception:
+        pass
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+    try:
+        _sqlite_backup_file(winner, DB_PATH)
+    except Exception:
+        shutil.copy2(winner, DB_PATH)
+
+    if secondary is not None:
+        sec_info = _inspect_sqlite_db(secondary)
+        if sec_info["documents_count"] > 0 or sec_info["projects_count"] > 0:
+            _archive_db_gz(secondary, DATA_DIR / "backups", "imported_secondary_db")
+
+    copied_uploads = 0
+    src_uploads = src_dir / "uploads"
+    if src_uploads.exists() and src_uploads.is_dir():
+        for item in src_uploads.rglob("*"):
+            if not item.is_file() or item.name == ".DS_Store":
+                continue
+            rel = item.relative_to(src_uploads)
+            dst_file = UPLOADS_DIR / rel
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            if not dst_file.exists():
+                shutil.copy2(item, dst_file)
+                copied_uploads += 1
+
+    init_db()
+    _write_pointer_config(DATA_DIR, {"onboarding_dismissed": True, "imported_legacy_from": str(src_dir)})
+
+    imported_info = _inspect_sqlite_db(DB_PATH)
+    return {
+        "ok": True,
+        "imported_from": str(src_dir),
+        "imported_projects": imported_info["projects_count"],
+        "imported_documents": imported_info["documents_count"],
+        "copied_uploads": copied_uploads,
+        **get_storage_info(),
+    }
+
+
+def set_data_dir(new_dir_str: str, mode: str = "auto") -> Dict[str, Any]:
+    global DATA_DIR, UPLOADS_DIR, DB_PATH
+    raw = (new_dir_str or "").strip()
+    if not raw:
+        raise ValueError("数据目录路径不能为空")
+    new_path = Path(raw).expanduser().resolve()
+    cur_path = DATA_DIR.resolve()
+    if new_path == cur_path:
+        return {"action": "unchanged", **get_storage_info()}
+
+    # Prevent moving into a child or parent of current DATA_DIR
+    if cur_path in new_path.parents or new_path in cur_path.parents:
+        raise ValueError("新数据目录不能与当前数据目录存在父子包含关系，请选择独立文件夹")
+
+    new_path.mkdir(parents=True, exist_ok=True)
+    probe = new_path / ".doculab_write_test"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+    except Exception as e:
+        raise ValueError(f"无法写入目标目录，请检查文件夹权限：{e}")
+
+    # Safety snapshot before switching away from current DATA_DIR
+    try:
+        create_db_snapshot("pre_switch")
+    except Exception:
+        pass
+
+    target_db = new_path / "doculab.db"
+    target_legacy_db = new_path / _LEGACY_DB_NAME
+    if not target_db.exists() and target_legacy_db.exists():
+        try:
+            _sqlite_backup_file(target_legacy_db, target_db)
+        except Exception:
+            shutil.copy2(target_legacy_db, target_db)
+
+    has_existing_db = target_db.exists()
+    action = "attached" if (mode == "attach" or (mode == "auto" and has_existing_db)) else "migrated"
+
+    if action == "migrated":
+        (new_path / "uploads").mkdir(parents=True, exist_ok=True)
+        if DB_PATH.exists():
+            _sqlite_backup_file(DB_PATH, target_db)
+        if UPLOADS_DIR.exists():
+            shutil.copytree(UPLOADS_DIR, new_path / "uploads", dirs_exist_ok=True)
+
+    DATA_DIR = new_path
+    UPLOADS_DIR = DATA_DIR / "uploads"
+    DB_PATH = DATA_DIR / "doculab.db"
+    _write_pointer_config(DATA_DIR)
+    init_db()
+    return {"action": action, **get_storage_info()}
 
 _PRESETS = json.loads(PRESETS_PATH.read_text(encoding="utf-8"))
 DEFAULT_PROVIDERS = _PRESETS["providers"]

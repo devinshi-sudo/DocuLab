@@ -2366,6 +2366,55 @@ def run_extract_bib_from_image(
     return {k: _to_text(parsed.get(k)) for k in keys}
 
 
+def run_detect_image_orientation(
+    provider: Dict[str, Any],
+    model_id: str,
+    image_b64: str,
+    image_mime: str = "image/jpeg",
+    net_opts: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Detect clockwise rotation (0/90/180/270) needed to make a scanned document upright."""
+    system_prompt = (
+        "你是古籍与历史档案影像校准助手。请判断图片中正文文字的朝向，并给出需要【顺时针旋转】的角度（0、90、180 或 270）才能让页面顶部朝上、文字正常正向阅读。"
+        "注意：竖排中文古籍只要文字正立、天头朝上就是 0 度，不要误判为 90 度。只返回合法 JSON。"
+    )
+    user_prompt = (
+        "请判断这张档案/文献图片需要顺时针旋转多少度才能正向阅读，只返回如下 JSON：\n"
+        '{"rotate": 0, "reason": "简短说明"}\n'
+        "其中 rotate 只能是 0、90、180、270 之一："
+        "0=已正向无需旋转；90=当前逆时针倒了90度，需顺时针转90度；180=上下倒置，需转180度；270=当前顺时针倒了90度，需顺时针转270度（即逆时针90度）。"
+    )
+    raw = call_llm(
+        provider=provider,
+        model_id=model_id,
+        system_prompt=system_prompt,
+        user_text=user_prompt,
+        image_b64=image_b64,
+        image_mime=image_mime,
+        temperature=0.0,
+        max_tokens=160,
+        net_opts=net_opts,
+    )
+    parsed = extract_json_from_text(raw)
+    rotate = 0
+    reason = ""
+    if isinstance(parsed, dict):
+        try:
+            cand = int(parsed.get("rotate", 0))
+            if cand in (0, 90, 180, 270):
+                rotate = cand
+            elif cand == -90:
+                rotate = 270
+        except Exception:
+            rotate = 0
+        reason = _to_text(parsed.get("reason"))
+    else:
+        m = re.search(r"\b(270|180|90|0)\b", str(raw or ""))
+        if m:
+            rotate = int(m.group(1))
+    return {"rotate": rotate, "reason": reason}
+
+
 def run_suggest_glossary(
     provider: Dict[str, Any],
     model_id: str,

@@ -4,6 +4,7 @@ Zero third-party dependencies. Works identically on macOS and Windows.
 """
 
 import base64
+import hashlib
 import json
 import mimetypes
 import os
@@ -16,14 +17,35 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from core import citation_formatter, llm_client, obsidian_exporter, storage
+from core import citation_formatter, llm_client, obsidian_exporter, storage, updater
 
-STATIC_DIR = Path(__file__).resolve().parent.parent / "web"
-APP_VERSION = "3.6.0"
-RELEASE_DATE = "2026-12-07"
+STATIC_DIR = storage.RESOURCE_DIR / "web"
+APP_VERSION = "3.7.0"
+RELEASE_DATE = "2026-12-11"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}
 _SERVICE_ACTIVE = True
+_FILE_SHA256_CACHE: Dict[str, tuple] = {}
+
+
+def _compute_file_sha256(file_path: str) -> str:
+    p = Path(file_path)
+    if not p.exists() or not p.is_file():
+        return ""
+    st = p.stat()
+    cached = _FILE_SHA256_CACHE.get(file_path)
+    if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+    h = hashlib.sha256()
+    with p.open("rb") as fp:
+        while True:
+            chunk = fp.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    digest = h.hexdigest()
+    _FILE_SHA256_CACHE[file_path] = (st.st_mtime_ns, st.st_size, digest)
+    return digest
 _CLEAN_PROGRESS: Dict[str, Dict[str, Any]] = {}
 _CLEAN_PROGRESS_LOCK = threading.Lock()
 
@@ -148,7 +170,10 @@ class DocuLabHandler(BaseHTTPRequestHandler):
     server_version = f"DocuLab/{APP_VERSION}"
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        print(f"[DocuLab] {self.address_string()} - {fmt % args}", flush=True)
+        try:
+            print(f"[DocuLab] {self.address_string()} - {fmt % args}", flush=True)
+        except Exception:
+            pass
 
     def _send_json(self, data: Any, status: int = 200) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -187,6 +212,199 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             return
         self._send_json({"error": "Static asset not found"}, 404)
 
+    def _serve_file_with_range(self, file_path: str, mime_type: str, head_only: bool = False) -> None:
+        p = Path(file_path)
+        total = p.stat().st_size
+        range_hdr = (self.headers.get("Range") or "").strip()
+        start = 0
+        end = total - 1 if total > 0 else 0
+        is_partial = False
+
+        if range_hdr.startswith("bytes=") and total > 0:
+            spec = range_hdr[6:].split(",")[0].strip()
+            if "-" in spec:
+                s_part, e_part = spec.split("-", 1)
+                try:
+                    if s_part == "" and e_part != "":
+                        suffix = int(e_part)
+                        start = max(0, total - suffix)
+                        end = total - 1
+                    else:
+                        start = int(s_part) if s_part else 0
+                        end = int(e_part) if e_part else (total - 1)
+                    if start < 0 or start >= total or end < start:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{total}")
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.end_headers()
+                        return
+                    end = min(end, total - 1)
+                    is_partial = True
+                except ValueError:
+                    is_partial = False
+
+        length = (end - start + 1) if total > 0 else 0
+        self.send_response(206 if is_partial else 200)
+        self.send_header("Content-Type", mime_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if is_partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self.end_headers()
+        if head_only or length <= 0:
+            return
+        try:
+            with p.open("rb") as fp:
+                if start > 0:
+                    fp.seek(start)
+                remaining = length
+                chunk_size = 1024 * 1024
+                while remaining > 0:
+                    buf = fp.read(min(chunk_size, remaining))
+                    if not buf:
+                        break
+                    self.wfile.write(buf)
+                    remaining -= len(buf)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+
+    def _handle_raw_upload(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+        qget = lambda k, default="": (qs.get(k, [default])[0] or default)
+
+        project_id = qget("project_id")
+        if not project_id:
+            return self._send_json({"error": "缺少 project_id"}, 400)
+        filename = qget("filename")
+        title = qget("title") or (Path(filename).stem if filename else "新建文献")
+        mime_type = qget("mime_type") or (self.headers.get("Content-Type") or "application/octet-stream")
+        source_citation = qget("source_citation") or filename
+        doc_type = qget("doc_type", "handwritten")
+        source_lang = qget("source_lang", "自动识别")
+        target_lang = qget("target_lang", "简体中文")
+
+        ln = int(self.headers.get("Content-Length", "0") or "0")
+        file_relpath = ""
+        segments = []
+        auto_sniff_text = ""
+
+        if ln > 0:
+            ext = Path(filename).suffix.lower() or (mimetypes.guess_extension(mime_type) or ".bin")
+            storage.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+            stored_name = f"{uuid.uuid4().hex[:12]}{ext}"
+            dest = storage.UPLOADS_DIR / stored_name
+            remaining = ln
+            chunk_size = 4 * 1024 * 1024
+            try:
+                with dest.open("wb") as fp:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(chunk_size, remaining))
+                        if not chunk:
+                            break
+                        fp.write(chunk)
+                        remaining -= len(chunk)
+            except Exception:
+                if dest.exists():
+                    try:
+                        dest.unlink()
+                    except Exception:
+                        pass
+                raise
+            file_relpath = stored_name
+            auto_sniff_text = filename
+            if mime_type.startswith("text/") or ext in (".txt", ".md"):
+                raw_bytes = dest.read_bytes()
+                txt = raw_bytes.decode("utf-8", errors="replace").strip()
+                auto_sniff_text = txt[:8000]
+                paras = [p.strip() for p in txt.split("\n\n") if p.strip()]
+                segments = [
+                    {"id": f"seg_{i+1}", "original": p, "translation": "", "note": "", "confidence": "high"}
+                    for i, p in enumerate(paras)
+                ]
+            elif ext == ".pdf" or "pdf" in mime_type.lower():
+                # Read only up to first 2MB + last 1MB for identifier sniffing so 400MB+ PDFs never spike RAM
+                file_sz = dest.stat().st_size
+                if file_sz <= 32 * 1024 * 1024:
+                    sample = dest.read_bytes()
+                else:
+                    with dest.open("rb") as fp:
+                        head = fp.read(2 * 1024 * 1024)
+                        fp.seek(max(0, file_sz - 1024 * 1024))
+                        tail = fp.read(1024 * 1024)
+                    sample = head + b"\n" + tail
+                pdf_ids = citation_formatter.extract_text_identifiers_from_pdf_bytes(sample)
+                if pdf_ids:
+                    auto_sniff_text = f"{filename}\n{pdf_ids}"
+
+        doc = storage.create_document({
+            "project_id": project_id,
+            "title": title,
+            "filename": filename,
+            "file_relpath": file_relpath,
+            "mime_type": mime_type,
+            "doc_type": doc_type,
+            "source_lang": source_lang,
+            "target_lang": target_lang,
+            "era": qget("era", ""),
+            "source_citation": source_citation,
+            "segments": segments,
+        })
+        if auto_sniff_text:
+            _spawn_auto_bib(doc["id"], auto_sniff_text)
+        return self._send_json({"document": doc})
+
+    def _handle_replace_file(self, doc_id: str) -> None:
+        doc = storage.get_document(doc_id)
+        if not doc or not doc.get("file_path"):
+            return self._send_json({"error": "文献不存在或无原件文件"}, 404)
+        dest = Path(doc["file_path"])
+        if not dest.parent.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+        ln = int(self.headers.get("Content-Length", "0") or "0")
+        if ln <= 0:
+            return self._send_json({"error": "上传内容为空"}, 400)
+        tmp = dest.with_suffix(dest.suffix + ".rot_tmp")
+        remaining = ln
+        chunk_size = 4 * 1024 * 1024
+        try:
+            with tmp.open("wb") as fp:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(chunk_size, remaining))
+                    if not chunk:
+                        break
+                    fp.write(chunk)
+                    remaining -= len(chunk)
+            os.replace(str(tmp), str(dest))
+        except Exception:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except Exception:
+                    pass
+            raise
+        _FILE_SHA256_CACHE.pop(str(dest), None)
+        return self._send_json({"ok": True, "document": storage.get_document(doc_id)})
+
+    def do_HEAD(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        try:
+            if path.startswith("/api/documents/") and path.endswith("/file"):
+                doc_id = path.split("/")[3]
+                doc = storage.get_document(doc_id)
+                if not doc or not doc.get("file_path") or not os.path.exists(doc["file_path"]):
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                mime = doc.get("mime_type") or mimetypes.guess_type(doc["file_path"])[0] or "application/octet-stream"
+                return self._serve_file_with_range(doc["file_path"], mime, head_only=True)
+            self.send_response(200)
+            self.end_headers()
+        except Exception:
+            self.send_response(500)
+            self.end_headers()
+
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -221,6 +439,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     "developer": DEVELOPER_CREDIT,
                     "os": platform.system(),
                     "data_dir": str(storage.DATA_DIR),
+                    "is_frozen": storage.IS_FROZEN,
+                    "releases_url": storage.RELEASES_URL,
                 })
 
             if path == "/api/ai/clean-progress":
@@ -234,6 +454,12 @@ class DocuLabHandler(BaseHTTPRequestHandler):
 
             if path == "/api/settings":
                 return self._send_json({"settings": storage.get_settings()})
+
+            if path == "/api/system/storage":
+                info = storage.get_storage_info()
+                info["app_version"] = APP_VERSION
+                info["release_date"] = RELEASE_DATE
+                return self._send_json(info)
 
             if path == "/api/brand-logo":
                 for ext, ctype in ((".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".webp", "image/webp"), (".svg", "image/svg+xml")):
@@ -316,13 +542,40 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             if path == "/api/documents":
                 return self._send_json({"documents": storage.list_documents(qs.get("project_id", [None])[0])})
 
+            if path.startswith("/api/projects/") and path.endswith("/file-fingerprints"):
+                pid = path.split("/")[3]
+                docs = storage.list_documents(pid)
+                items = []
+                for d in docs:
+                    fp = d.get("file_path") or ""
+                    sz = 0
+                    if fp and os.path.exists(fp):
+                        try:
+                            sz = os.path.getsize(fp)
+                        except OSError:
+                            sz = 0
+                    items.append({
+                        "id": d.get("id"),
+                        "filename": d.get("filename") or "",
+                        "title": d.get("title") or "",
+                        "file_size": sz,
+                    })
+                return self._send_json({"items": items})
+
+            if path.startswith("/api/documents/") and path.endswith("/sha256"):
+                doc_id = path.split("/")[3]
+                doc = storage.get_document(doc_id)
+                if not doc or not doc.get("file_path") or not os.path.exists(doc["file_path"]):
+                    return self._send_json({"sha256": ""})
+                return self._send_json({"sha256": _compute_file_sha256(doc["file_path"])})
+
             if path.startswith("/api/documents/") and path.endswith("/file"):
                 doc_id = path.split("/")[3]
                 doc = storage.get_document(doc_id)
                 if not doc or not doc.get("file_path") or not os.path.exists(doc["file_path"]):
                     return self._send_json({"error": "原件文件不存在"}, 404)
                 mime = doc.get("mime_type") or mimetypes.guess_type(doc["file_path"])[0] or "application/octet-stream"
-                return self._send_bytes(Path(doc["file_path"]).read_bytes(), mime)
+                return self._serve_file_with_range(doc["file_path"], mime, head_only=False)
 
             if path.startswith("/api/documents/") and path.endswith("/export"):
                 doc_id = path.split("/")[3]
@@ -353,10 +606,55 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self._send_json({"error": str(e)}, 500)
 
+    def _handle_update_from_zip(self) -> None:
+        if storage.IS_FROZEN:
+            return self._send_json(
+                {"error": "当前为独立安装包版本，请直接下载新版 .dmg（Mac）或 Setup.exe（Windows）覆盖安装升级，您的所有个人数据将自动完整保留。"},
+                400,
+            )
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return self._send_json({"error": "未收到升级包文件内容"}, 400)
+        if length > 200 * 1024 * 1024:
+            return self._send_json({"error": "升级包体积过大（超过 200MB）"}, 400)
+        raw_bytes = self.rfile.read(length)
+        current_port = int(self.server.server_address[1]) if hasattr(self.server, "server_address") else 8765
+        try:
+            res = updater.prepare_and_launch_zip_update(raw_bytes, APP_VERSION, current_port)
+        except ValueError as ve:
+            return self._send_json({"error": str(ve)}, 400)
+        except Exception as e:
+            return self._send_json({"error": f"升级准备失败：{e}"}, 500)
+
+        self._send_json(res)
+
+        def _graceful_exit() -> None:
+            time.sleep(0.35)
+            try:
+                self.server.shutdown()
+            except Exception:
+                pass
+            time.sleep(0.6)
+            os._exit(0)
+
+        threading.Thread(target=_graceful_exit, daemon=True).start()
+
     def do_POST(self) -> None:
         global _SERVICE_ACTIVE
         path = urllib.parse.urlparse(self.path).path
         try:
+            if path == "/api/documents/upload-raw":
+                return self._handle_raw_upload()
+
+            if path == "/api/system/update-from-zip":
+                return self._handle_update_from_zip()
+
+            if path.startswith("/api/documents/") and path.endswith("/replace-file"):
+                return self._handle_replace_file(path.split("/")[3])
+
             body = self._read_json()
 
             if path == "/api/service/stop":
@@ -373,6 +671,48 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "message": "本地进程正在关闭"})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
+
+            if path == "/api/system/open-data-dir":
+                updater.open_folder_native(storage.DATA_DIR)
+                return self._send_json({"ok": True, "data_dir": str(storage.DATA_DIR)})
+
+            if path == "/api/system/pick-folder":
+                prompt = (body.get("prompt") or "请选择 DocuLab 数据存储目录").strip()
+                picked = updater.pick_folder_native(prompt)
+                if picked:
+                    return self._send_json({"ok": True, "path": picked})
+                return self._send_json({"ok": False, "cancelled": True})
+
+            if path == "/api/system/cleanup-legacy-data":
+                try:
+                    res = storage.cleanup_legacy_data()
+                    return self._send_json(res)
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+
+            if path == "/api/system/change-data-dir":
+                new_dir = (body.get("new_dir") or "").strip()
+                mode = (body.get("mode") or "auto").strip()
+                try:
+                    info = storage.set_data_dir(new_dir, mode=mode)
+                    info["app_version"] = APP_VERSION
+                    info["release_date"] = RELEASE_DATE
+                    return self._send_json({"ok": True, **info})
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+
+            if path == "/api/system/import-legacy-dir":
+                src_dir = (body.get("source_dir") or "").strip()
+                try:
+                    info = storage.import_legacy_dir(src_dir)
+                    info["app_version"] = APP_VERSION
+                    info["release_date"] = RELEASE_DATE
+                    return self._send_json(info)
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+
+            if path == "/api/system/dismiss-onboarding":
+                return self._send_json(storage.dismiss_onboarding())
 
             if not _SERVICE_ACTIVE and path.startswith("/api/ai/"):
                 return self._send_json({"error": "本地服务当前已停止，请先点击左下角「▶ 启动服务」后再运行 AI 任务。"}, 503)
@@ -472,6 +812,26 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 return self._send_json({"document": doc})
 
             # ---- AI Processing ----
+            if path == "/api/ai/detect-orientation":
+                image_b64 = body.get("image_b64") or ""
+                image_mime = body.get("image_mime") or "image/jpeg"
+                if not image_b64:
+                    return self._send_json({"error": "缺少待检测图片数据"}, 400)
+                prov, mid = _resolve_provider_model("ocr", body)
+                if not prov or prov.get("api_type") in ("mineru", "paddleocr"):
+                    # Fallback to any ready vision-capable chat provider
+                    prov, mid = _resolve_provider_model("translate", {})
+                if not prov or not mid or prov.get("api_type") in ("mineru", "paddleocr"):
+                    return self._send_json({"error": "请先在「AI 模型与接口」中配置至少一个视觉大模型（如通义千问、智谱、Gemini 或本地 Ollama）用于方向检测"}, 400)
+                res = llm_client.run_detect_image_orientation(
+                    prov, mid, image_b64, image_mime, net_opts=_get_net_opts(provider=prov)
+                )
+                return self._send_json({
+                    "rotate": res.get("rotate", 0),
+                    "reason": res.get("reason", ""),
+                    "used_model": f"{prov['name']} / {mid}",
+                })
+
             if path == "/api/ai/ocr":
                 doc = storage.get_document(body["document_id"])
                 if not doc:

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>史师傅厨房 · AI 史料研读工作台</title>
   <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
-  <link rel="stylesheet" href="/styles.css?v=3.6.0" />
+  <link rel="stylesheet" href="/styles.css?v=3.7.0" />
   <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
 </head>
 <body>
@@ -62,7 +62,7 @@
         <div>
           <div class="brand-name" id="brandNameDisplay">史师傅厨房</div>
           <div class="brand-sub" id="brandSubDisplay">AI 史料研读工作台</div>
-          <button class="brand-ver-btn" id="btnAppVersion" title="点击查看版本、开发者与免责声明">Version 3.6.0</button>
+          <button class="brand-ver-btn" id="btnAppVersion" title="点击查看版本、开发者与免责声明">Version 3.7.0</button>
         </div>
       </div>
 
@@ -70,20 +70,24 @@
         <button class="nav-item active" data-view="workbench"><svg class="ui-ic"><use href="#ic-book"/></svg><span>文献研读</span></button>
         <button class="nav-item" data-view="projects"><svg class="ui-ic"><use href="#ic-library"/></svg><span>项目书库</span></button>
         <button class="nav-item" data-view="obsidian"><svg class="ui-ic"><use href="#ic-sync"/></svg><span>知识同步</span></button>
-        <button class="nav-item" data-view="providers"><svg class="ui-ic"><use href="#ic-sliders"/></svg><span>模型设置</span></button>
+        <button class="nav-item" data-view="providers"><svg class="ui-ic"><use href="#ic-sliders"/></svg><span>平台设置</span></button>
       </nav>
 
       <div class="nav-footer">
         <div class="theme-switcher" title="切换界面护眼色调风格">
-          <button class="theme-btn active" data-theme="blue" title="晴空学术蓝"><span class="swatch swatch-blue"></span>蓝</button>
+          <button class="theme-btn active" data-theme="blue" title="澄澈晴蓝"><span class="swatch swatch-blue"></span>蓝</button>
           <button class="theme-btn" data-theme="sage" title="青瓷书卷绿"><span class="swatch swatch-sage"></span>绿</button>
           <button class="theme-btn" data-theme="warm" title="暖纸雅杏白"><span class="swatch swatch-warm"></span>杏</button>
           <button class="theme-btn" data-theme="dark" title="夜读墨灰深色护眼"><span class="swatch swatch-dark"></span>墨</button>
         </div>
+        <button type="button" class="glass-mode-btn" id="btnGlassToggle" title="切换界面材质：macOS Golden Gate 标准液态玻璃 / 静谧实底护眼">
+          <span class="glass-mode-dot" aria-hidden="true"></span>
+          <span id="glassModeLabel">标准玻璃</span>
+        </button>
         <div class="active-model-card" id="sidebarModelStatus">
           <div class="status-label-row">
             <span class="status-label">视觉识别 (OCR)</span>
-            <button class="status-gear-btn" id="btnGoProviders" title="前往模型服务设置"><svg class="ui-ic ui-ic-xs"><use href="#ic-sliders"/></svg></button>
+            <button class="status-gear-btn" id="btnGoProviders" title="前往平台设置（模型服务）"><svg class="ui-ic ui-ic-xs"><use href="#ic-sliders"/></svg></button>
           </div>
           <div class="model-picker" id="ocrModelPicker">
             <button type="button" class="model-picker-btn" id="ocrModelPickerBtn" title="点击切换已测通的视觉识别 / OCR 模型">
@@ -204,6 +208,10 @@
                   <label class="checkbox-row" style="margin:0;font-size:12px;">
                     <input type="checkbox" id="chkCrossPageContext" checked />
                     <span>跨页衔接上页语境（自动承接同文件夹前图或上一页多页书信/文稿）</span>
+                  </label>
+                  <label class="checkbox-row" style="margin:0;font-size:12px;" title="精读当前页时，停顿约 2.5 秒后在后台自动预识别下一页/下一张同文件夹图片；批量任务或方向纠偏运行时自动避让">
+                    <input type="checkbox" id="chkPrefetchNextPage" />
+                    <span>翻页时后台静默预识别并翻译下一页（翻页即看原文与译文，默认关闭以节省额度）</span>
                   </label>
                   <div class="param-source-prompt-row">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
@@ -609,21 +617,108 @@
         </div>
       </section>
 
-      <!-- ==================== VIEW 4: PROVIDERS ==================== -->
+      <!-- ==================== VIEW 4: PLATFORM SETTINGS ==================== -->
       <section class="view" id="view-providers">
         <header class="topbar">
-          <div class="topbar-left"><h2 class="view-title">模型服务设置</h2></div>
+          <div class="topbar-left" style="display:flex;align-items:center;gap:14px;">
+            <h2 class="view-title">平台设置</h2>
+            <div class="settings-subtabs" id="settingsSubtabs" role="tablist">
+              <button type="button" class="settings-subtab active" data-settings-tab="models" role="tab">模型服务</button>
+              <button type="button" class="settings-subtab" data-settings-tab="general" role="tab">常规与升级<span class="settings-tab-dot hidden" id="settingsGeneralDot" title="有旧版冗余数据可清理"></span></button>
+            </div>
+          </div>
           <div class="topbar-right">
-            <div class="default-model-pickers">
+            <div class="default-model-pickers" id="settingsModelsTopbarRight">
               <label class="inline-label">默认识别 (OCR)</label>
               <select id="defaultOcrSelect" class="select-sm"></select>
               <label class="inline-label">默认翻译 / 研读</label>
               <select id="defaultTransSelect" class="select-sm"></select>
             </div>
+            <div class="settings-general-topbar-right hidden" id="settingsGeneralTopbarRight">
+              <span class="badge badge-blue" id="settingsVerBadge">Version 3.7.0</span>
+            </div>
           </div>
         </header>
 
-        <div class="cherry-layout">
+        <!-- Sub-tab 2: Platform General, Storage, Upgrade & Network -->
+        <div class="settings-general-pane hidden" id="settingsPaneGeneral">
+          <div class="settings-general-inner">
+            <div class="card settings-card">
+              <div class="settings-card-head">
+                <div>
+                  <h3>平台名称与头像</h3>
+                  <p class="settings-card-desc">自定义左上角工作台名称、副标题与品牌印章头像。</p>
+                </div>
+              </div>
+              <div class="settings-brand-row">
+                <img class="settings-brand-preview" id="settingsBrandPreviewImg" src="/api/brand-logo?v=3.7.0" alt="Logo" />
+                <div class="settings-brand-fields">
+                  <div class="form-field" style="margin-bottom:0;flex:1;min-width:170px;">
+                    <label>平台名称</label>
+                    <input type="text" id="appNameInput" placeholder="平台名称（如 史师傅厨房）" />
+                  </div>
+                  <div class="form-field" style="margin-bottom:0;flex:1.2;min-width:200px;">
+                    <label>副标题</label>
+                    <input type="text" id="appSubtitleInput" placeholder="副标题（如 AI 史料研读工作台）" />
+                  </div>
+                </div>
+                <div class="settings-brand-actions">
+                  <button class="btn btn-primary btn-xs" id="btnSaveAppBranding">保存名称</button>
+                  <button class="btn btn-soft btn-xs" id="btnUploadBrandLogo" title="上传自定义 Logo 头像图片"><svg class="ui-ic ui-ic-xs"><use href="#ic-image"/></svg>更换头像</button>
+                  <input type="file" id="brandLogoFileInput" accept="image/*" hidden />
+                </div>
+              </div>
+            </div>
+
+            <div class="card settings-card">
+              <div class="settings-card-head">
+                <div>
+                  <h3>数据存储与一键升级</h3>
+                  <p class="settings-card-desc">程序代码与研究数据独立分离，删旧装新不丢文献；升级前自动备份数据库。</p>
+                </div>
+                <span class="storage-size-hint" id="storageSizeHint"></span>
+              </div>
+              <div class="settings-storage-path-row">
+                <span class="storage-dir-pill storage-dir-pill-wide" id="storageDataDirText" title="当前数据目录">加载中...</span>
+              </div>
+              <div class="settings-action-bar">
+                <button type="button" class="btn btn-soft btn-sm" id="btnOpenDataDir" title="在访达或资源管理器中打开当前数据目录">打开数据目录</button>
+                <button type="button" class="btn btn-soft btn-sm" id="btnChangeDataDir" title="将数据目录迁移到其他磁盘/文件夹，或接入已有数据目录">更改目录（换盘 / 迁移）</button>
+                <button type="button" class="btn btn-soft btn-sm" id="btnImportLegacyDir" title="从 3.6.0 等旧版 DocuLab 文件夹安全导入历史数据库与扫描原件（不删除旧文件夹）">导入旧版数据 (3.6.0)</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btnImportUpdateZip" title="直接选择新版 DocuLab 压缩包 (.zip) 自动备份并热升级，无需手动解压覆盖">导入升级包 (.zip) 一键升级</button>
+                <button type="button" class="btn btn-primary btn-sm hidden" id="btnDownloadInstaller" title="前往发布页下载新版 .dmg（Mac）或 Setup.exe（Windows）覆盖安装，个人数据完整保留">下载新版安装包 (.dmg / .exe)</button>
+                <input type="file" id="updateZipFileInput" accept=".zip" hidden />
+              </div>
+              <div class="legacy-cleanup-bar hidden" id="legacyCleanupBar">
+                <span class="legacy-cleanup-text" id="legacyCleanupText">检测到旧版残留数据可清理以释放磁盘空间</span>
+                <button type="button" class="btn btn-danger-ghost btn-xs" id="btnCleanupLegacyData">一键清理旧数据</button>
+              </div>
+              <div class="storage-meta-hint" style="margin-top:8px;margin-bottom:0;">提示：如数据目录所在「文稿 / 文档」文件夹开启了 iCloud 或 OneDrive 同步，请避免两台电脑同时打开同一份数据库。</div>
+            </div>
+
+            <div class="card settings-card">
+              <div class="settings-card-head">
+                <div>
+                  <h3>高级网络设置</h3>
+                  <p class="settings-card-desc">默认自动检测系统代理，国内直连与局域网本地模型服务（如 Ollama / MinerU）自动绕过代理。</p>
+                </div>
+              </div>
+              <div class="net-row" style="margin-top:4px;">
+                <select id="proxyModeSelect" class="select-sm" style="min-width:260px;">
+                  <option value="auto">自动检测系统代理（失败自动回退直连，推荐）</option>
+                  <option value="direct">强制直连（不使用任何系统代理）</option>
+                  <option value="custom">手动指定代理地址</option>
+                </select>
+                <input type="text" id="customProxyInput" class="select-sm hidden" style="width:210px;" placeholder="http://localhost:7890" />
+                <label class="checkbox-inline"><input type="checkbox" id="verifySslToggle" checked /><span>校验 SSL 证书</span></label>
+                <button class="btn btn-soft btn-xs" id="btnSaveNetSettings">保存网络设置</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-tab 1: AI Model Providers (Clean & Uncluttered) -->
+        <div class="cherry-layout" id="settingsPaneModels">
           <div class="cherry-sidebar">
             <input type="text" id="providerSearch" placeholder="搜索模型服务商..." />
             <div class="provider-list" id="providerList"></div>
@@ -631,31 +726,7 @@
           </div>
 
           <div class="cherry-detail">
-            <div class="card net-card">
-              <div class="net-row net-row-divider">
-                <span class="net-title">平台名称与头像</span>
-                <input type="text" id="appNameInput" class="select-sm" style="width:160px;" placeholder="平台名称（如 史师傅厨房）" />
-                <input type="text" id="appSubtitleInput" class="select-sm" style="width:185px;" placeholder="副标题（如 AI 史料研读工作台）" />
-                <button class="btn btn-soft btn-xs" id="btnSaveAppBranding">保存名称</button>
-                <button class="btn btn-ghost btn-xs" id="btnUploadBrandLogo" title="上传自定义 Logo 头像图片"><svg class="ui-ic ui-ic-xs"><use href="#ic-image"/></svg>更换头像</button>
-                <input type="file" id="brandLogoFileInput" accept="image/*" hidden />
-              </div>
-              <details class="adv-net-details" id="advNetDetails">
-                <summary class="adv-net-summary">高级网络设置（默认自动检测系统代理，国内直连与局域网服务自动绕过代理）</summary>
-                <div class="net-row" style="margin-top:8px;">
-                  <select id="proxyModeSelect" class="select-sm">
-                    <option value="auto">自动检测系统代理（失败自动回退直连，推荐）</option>
-                    <option value="direct">强制直连（不使用任何系统代理）</option>
-                    <option value="custom">手动指定代理地址</option>
-                  </select>
-                  <input type="text" id="customProxyInput" class="select-sm hidden" style="width:200px;" placeholder="http://localhost:7890" />
-                  <label class="checkbox-inline"><input type="checkbox" id="verifySslToggle" checked /><span>校验 SSL 证书</span></label>
-                  <button class="btn btn-soft btn-xs" id="btnSaveNetSettings">保存</button>
-                </div>
-              </details>
-            </div>
-
-            <div class="card" style="margin-top:14px;">
+            <div class="card">
               <div class="provider-detail-header">
                 <div>
                   <h3 id="provDetailTitle">OpenAI</h3>
@@ -754,11 +825,12 @@
         <label>处理引擎模式（悬停或点击查看说明）</label>
         <input type="hidden" id="pdfBatchModeSelect" value="vlm_pages" />
         <div class="pdf-mode-grid" id="pdfBatchModeGrid">
-          <button type="button" class="pdf-mode-card active" data-mode="vlm_pages" data-desc="通用模式：逐页/逐图调用视觉大模型识别，完整保留手写眉批、涂改与印章。" title="通用模式：逐页/逐图调用视觉大模型识别，完整保留手写眉批、涂改与印章。"><svg class="ui-ic ui-ic-sm"><use href="#ic-eye"/></svg>逐页视觉模型</button>
+          <button type="button" class="pdf-mode-card" data-action="orient" data-desc="预处理工具：3 路并行检测图片是否横置或倒置（90°/180°/270°），支持后台运行与预览确认后按原图分辨率一键转正，显著提升 MinerU 识别质量。" title="批量检测图片方向并一键转正">↻ 图片方向纠偏</button>
           <button type="button" class="pdf-mode-card" data-mode="pdf_text_layer" data-desc="纯本地零成本秒提：适合自带可选文字层的电子版 PDF（多文件批处理时自动跳过纯图片）。" title="纯本地零成本秒提：适合自带可选文字层的电子版 PDF（多文件批处理时自动跳过纯图片）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-bolt"/></svg>提取原生文字层</button>
-          <button type="button" class="pdf-mode-card" data-mode="async_clean_mineru" data-desc="推荐扫描专著与双栏论文：MinerU 高速解析（PDF 超 80 页自动分批、单批超时 15 分钟、即时入库，图片亦支持）。" title="推荐扫描专著与双栏论文：MinerU 高速解析（PDF 超 80 页自动分批、单批超时 15 分钟、即时入库，图片亦支持）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>MinerU 整本清洗</button>
-          <button type="button" class="pdf-mode-card" data-mode="async_clean_paddle" data-desc="备用清洗引擎：飞桨 PaddleOCR-VL 解析清晰印刷体 PDF 与图片（PDF 超 100 页自动分批、超时 15 分钟）。" title="备用清洗引擎：飞桨 PaddleOCR-VL 解析清晰印刷体 PDF 与图片（PDF 超 100 页自动分批、超时 15 分钟）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>飞桨 OCR 清洗</button>
+          <button type="button" class="pdf-mode-card" data-mode="async_clean_mineru" data-desc="推荐扫描专著与双栏论文：MinerU 高速解析（PDF 超 80 页自动分批、单批超时 15 分钟、即时入库，图片亦支持）。" title="推荐扫描专著与双栏论文：MinerU 高速解析（PDF 超 80 页自动分批、单批超时 15 分钟、即时入库，图片亦支持）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>MinerU 批量识别</button>
+          <button type="button" class="pdf-mode-card" data-mode="async_clean_paddle" data-desc="备用清洗引擎：飞桨 PaddleOCR-VL 解析清晰印刷体 PDF 与图片（PDF 超 100 页自动分批、超时 15 分钟）。" title="备用清洗引擎：飞桨 PaddleOCR-VL 解析清晰印刷体 PDF 与图片（PDF 超 100 页自动分批、超时 15 分钟）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>飞桨批量识别</button>
           <button type="button" class="pdf-mode-card" data-mode="translate_range" data-desc="按页码范围精译：针对已完成 OCR 或 MinerU 清洗的大书，仅翻译指定章节页码（如 45-68），省时省 Token。" title="按页码范围精译：针对已完成 OCR 或 MinerU 清洗的大书，仅翻译指定章节页码（如 45-68）。"><svg class="ui-ic ui-ic-sm"><use href="#ic-globe"/></svg>指定页码精译</button>
+          <button type="button" class="pdf-mode-card active" data-mode="vlm_pages" data-desc="通用模式：逐页/逐图调用视觉大模型识别，完整保留手写眉批、涂改与印章。" title="通用模式：逐页/逐图调用视觉大模型识别，完整保留手写眉批、涂改与印章。"><svg class="ui-ic ui-ic-sm"><use href="#ic-eye"/></svg>逐页视觉识别</button>
         </div>
         <div class="mineru-channel-bar hidden" id="batchPageRangeWrap">
           <span class="mineru-channel-label">翻译页码范围</span>
@@ -818,6 +890,50 @@
           <button class="btn btn-ai-primary" id="btnStartBatch"><svg class="ui-ic ui-ic-sm"><use href="#ic-play"/></svg>开始批量处理</button>
           <button class="btn btn-soft hidden" id="btnPauseBatch">暂停</button>
           <button class="btn btn-danger-ghost hidden" id="btnStopBatch">终止队列</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="orientModal">
+    <div class="modal-box" style="width:720px;max-width:94vw;">
+      <div class="modal-header">
+        <h3 class="inline-ic-title">↻ 批量图片方向检测与一键转正</h3>
+        <button class="icon-btn" id="btnCloseOrient">✕</button>
+      </div>
+      <p class="hint-text" style="margin-top:0;margin-bottom:10px;">
+        用极小缩略图快速检测图片是否横置或倒置（90° / 180° / 270°），预览确认后再按原图分辨率无损转正覆盖，可显著提升 MinerU 等批量识别质量。
+      </p>
+      <div class="orient-toolbar">
+        <span class="orient-scope-badge" id="orientScopeInfo">待检测：0 张图片</span>
+        <div class="orient-model-pick">
+          <select id="orientProviderSelect" class="select-sm" title="选择用于判断方向的视觉模型渠道"></select>
+          <select id="orientModelSelect" class="select-sm" title="选择用于判断方向的视觉模型"></select>
+        </div>
+      </div>
+      <div class="batch-progress-wrap" style="margin-top:10px;">
+        <div class="batch-bar-bg"><div class="batch-bar-fill" id="orientBarFill" style="width:0%;"></div></div>
+        <div class="batch-status-text" id="orientStatusText">就绪，点击「开始 AI 方向检测」扫描当前范围的图片。</div>
+      </div>
+      <div class="orient-filter-row">
+        <label class="checkbox-row" style="margin:0;">
+          <input type="checkbox" id="orientShowAllToggle" />
+          <span>也显示无需旋转的正常图片（方便手动微调）</span>
+        </label>
+        <span class="orient-summary-text" id="orientSummaryText"></span>
+      </div>
+      <div class="orient-grid" id="orientGrid">
+        <div class="orient-empty">点击下方「开始 AI 方向检测」后，系统会列出需要旋转的图片缩略图供你核对。</div>
+      </div>
+      <div class="btn-row" style="margin-top:14px;justify-content:space-between;flex-wrap:wrap;">
+        <div class="btn-row">
+          <button type="button" class="btn btn-soft" id="btnStartOrientDetect">开始 AI 方向检测</button>
+          <button type="button" class="btn btn-danger-ghost hidden" id="btnStopOrientDetect">停止检测</button>
+          <button type="button" class="btn btn-ghost hidden" id="btnMinimizeOrient" title="收起窗口到后台继续检测，完成后弹窗提醒去一键转正"><svg class="ui-ic ui-ic-sm"><use href="#ic-minimize"/></svg>后台运行</button>
+        </div>
+        <div class="btn-row" style="margin-left:auto;">
+          <button type="button" class="btn btn-ghost" id="btnCancelOrient">关闭</button>
+          <button type="button" class="btn btn-ai-primary" id="btnApplyOrient" disabled>一键转正选中图片</button>
         </div>
       </div>
     </div>
@@ -1017,6 +1133,56 @@
     </div>
   </div>
 
+  <div class="modal-backdrop hidden" id="changeDataDirModal">
+    <div class="modal-box" style="width:520px;">
+      <div class="modal-header">
+        <h3>更改数据存储目录（换盘 / 迁移 / 接入已有库）</h3>
+        <button class="icon-btn" id="btnCloseChangeDataDir">✕</button>
+      </div>
+      <div class="form-field">
+        <label>当前数据目录</label>
+        <div class="storage-current-box" id="changeDirCurrentText">—</div>
+      </div>
+      <div class="form-field">
+        <label>新数据目录路径</label>
+        <div class="input-with-btn">
+          <input type="text" id="newDataDirInput" placeholder="例如：D:\DocuLab_Data 或 ~/Documents/DocuLab_Data" />
+          <button type="button" class="btn btn-soft btn-xs" id="btnPickNewDataDir">选择文件夹...</button>
+        </div>
+        <div class="storage-meta-hint" style="margin-top:6px;">
+          · 若目标文件夹为空：自动将当前数据库与所有已导入扫描件完整迁移过去（原目录保留备份）。<br />
+          · 若目标文件夹内已有 <code>doculab.db</code>：直接识别并接入，绝不覆盖原数据。
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button type="button" class="btn btn-ghost btn-sm" id="btnCancelChangeDataDir">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnConfirmChangeDataDir">确认切换目录</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="onboardingImportModal">
+    <div class="modal-box" style="width:520px;">
+      <div class="modal-header">
+        <h3>欢迎使用史师傅厨房 · DocuLab</h3>
+        <button class="icon-btn" id="btnCloseOnboarding">✕</button>
+      </div>
+      <p class="onboarding-intro">
+        从 v3.7.0 起，软件程序与您的个人文献数据完全独立存放（默认位于「文稿 / 文档 → DocuLab_Data」），今后覆盖安装升级绝不丢失任何研究资料。
+      </p>
+      <div class="onboarding-choice-grid">
+        <button type="button" class="onboarding-choice-card onboarding-choice-primary" id="btnOnboardingImportLegacy">
+          <div class="onboarding-choice-title">我是旧版用户（如 v3.6.0），导入旧版数据</div>
+          <div class="onboarding-choice-desc">选择您电脑上原来的旧版 <code>DocuLab</code> 文件夹或其内部的 <code>data</code> 文件夹，自动迁移全部项目、文献与扫描件，原文件夹完整保留不删除。</div>
+        </button>
+        <button type="button" class="onboarding-choice-card" id="btnOnboardingStartFresh">
+          <div class="onboarding-choice-title">我是新用户，直接开始使用</div>
+          <div class="onboarding-choice-desc">立即进入工作台体验示例文献与 AI 史料研读（日后仍可随时在「平台设置 → 常规与升级」中导入旧版数据）。</div>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop hidden" id="aboutModal">
     <div class="modal-box about-modal-box">
       <div class="modal-header">
@@ -1027,34 +1193,21 @@
         <img class="about-logo" id="aboutLogoImg" src="/api/brand-logo?v=3.2.2" alt="Logo" />
         <div class="about-title" id="aboutBrandTitle">史师傅厨房 · DocuLab</div>
         <div class="about-sub" id="aboutBrandSub">AI 史料研读工作台</div>
-        <span class="about-ver-pill" id="aboutVersionText">Version 3.6.0</span>
+        <span class="about-ver-pill" id="aboutVersionText">Version 3.7.0</span>
       </div>
       <div class="about-meta-card">
         <div class="about-meta-row" id="aboutDeveloperText">Developed by Devin Shi, with assistance of AI</div>
-        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-03</div>
+        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-11</div>
+        <div class="about-actions-row">
+          <button type="button" class="btn btn-soft btn-xs" id="btnAboutOpenDataDir">打开数据目录</button>
+          <button type="button" class="btn btn-primary btn-xs" id="btnAboutImportUpdateZip">导入升级包 (.zip) 一键升级</button>
+          <button type="button" class="btn btn-primary btn-xs hidden" id="btnAboutDownloadInstaller">下载新版安装包</button>
+        </div>
       </div>
       <div class="about-disclaimer-card" id="aboutDisclaimerCard">
         <p class="about-disclaimer-zh"><strong>免责声明：</strong>本平台是供学者、学生进行学术研究的辅助平台，仅可在不以营利为目的学术研究和教学中提供有限参考。对于平台处理文档内容的结果，使用者须自行甄别可能存在的错漏、误读或其他与原始文件内容不符之处。</p>
         <p class="about-disclaimer-en"><strong>Disclaimer:</strong> This platform is an auxiliary tool designed for scholars and students, intended solely for limited reference in non-commercial academic research and teaching. Users are solely responsible for independently verifying all outputs generated by the platform for potential errors, omissions, misreadings, or any other discrepancies from the original source materials.</p>
       </div>
-    </div>
-  </div>
-
-  <button type="button" class="batch-mini-pill hidden" id="batchMiniPill" title="点击展开批量处理进度窗口">
-    <span class="batch-mini-dot"></span>
-    <span class="batch-mini-text" id="batchMiniText">后台批量处理中...</span>
-    <span class="batch-mini-pct" id="batchMiniPct">0%</span>
-  </button>
-
-  <div class="batch-done-popup hidden" id="batchDonePopup">
-    <div class="batch-done-head">
-      <span class="batch-done-title" id="batchDoneTitle">批量处理已完成</span>
-      <button type="button" class="icon-btn" id="btnCloseBatchDone" style="width:22px;height:22px;font-size:11px;">✕</button>
-    </div>
-    <div class="batch-done-msg" id="batchDoneMsg"></div>
-    <div class="batch-done-actions">
-      <button type="button" class="btn btn-ai-primary btn-xs" id="btnBatchDoneOpen">立即打开查看</button>
-      <button type="button" class="btn btn-ghost btn-xs" id="btnBatchDoneDismiss">知道了</button>
     </div>
   </div>
 
@@ -1065,8 +1218,45 @@
     </div>
   </div>
   <div class="ctx-menu hidden" id="modelCtxMenu"></div>
-  <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/app.js?v=3.6.0"></script>
+  <!-- v3.7.0 Unified Bottom-Right Floating Dock (auto vertical stack, zero overlap) -->
+  <div class="floating-dock" id="floatingDock">
+    <div class="toast-container" id="toastContainer"></div>
+
+    <div class="batch-done-popup hidden" id="batchDonePopup">
+      <div class="batch-done-head">
+        <span class="batch-done-title" id="batchDoneTitle">批量处理已完成</span>
+        <button type="button" class="icon-btn" id="btnCloseBatchDone" style="width:22px;height:22px;font-size:11px;">✕</button>
+      </div>
+      <div class="batch-done-msg" id="batchDoneMsg"></div>
+      <div class="batch-done-actions">
+        <button type="button" class="btn btn-ai-primary btn-xs" id="btnBatchDoneOpen">立即打开查看</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="btnBatchDoneDismiss">知道了</button>
+      </div>
+    </div>
+
+    <div class="ai-task-capsule hidden" id="aiTaskCapsule" title="后台处理中，可自由切换浏览其他文献；点击跳回正在处理的文献">
+      <div class="ai-task-capsule-row">
+        <span class="ai-task-spinner" aria-hidden="true"></span>
+        <span class="ai-task-text" id="aiTaskCapsuleText">正在处理...</span>
+        <span class="ai-task-badge hidden" id="aiTaskCapsuleBadge"></span>
+      </div>
+      <div class="ai-task-bar"><div class="ai-task-bar-fill"></div></div>
+    </div>
+
+    <button type="button" class="batch-mini-pill orient-mini-pill hidden" id="orientMiniPill" title="点击展开图片方向检测与转正窗口">
+      <span class="batch-mini-dot"></span>
+      <span class="batch-mini-text" id="orientMiniText">后台方向检测中...</span>
+      <span class="batch-mini-pct" id="orientMiniPct">0%</span>
+    </button>
+
+    <button type="button" class="batch-mini-pill hidden" id="batchMiniPill" title="点击展开批量处理进度窗口">
+      <span class="batch-mini-dot"></span>
+      <span class="batch-mini-text" id="batchMiniText">后台批量处理中...</span>
+      <span class="batch-mini-pct" id="batchMiniPct">0%</span>
+    </button>
+  </div>
+
+  <script src="/app.js?v=3.7.0"></script>
 </body>
 </html>
