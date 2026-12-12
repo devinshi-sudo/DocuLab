@@ -1718,6 +1718,69 @@ def _strip_json_fences(text: str) -> str:
     return cleaned
 
 
+
+
+
+def _unescape_loose_json_string(raw_val: str) -> str:
+    """Decode standard JSON escape sequences while preserving literal newlines and unescaped quotes."""
+    def _repl(m: re.Match) -> str:
+        seq = m.group(1)
+        if seq == "n":
+            return "\n"
+        if seq == "r":
+            return "\r"
+        if seq == "t":
+            return "\t"
+        if seq == '"':
+            return '"'
+        if seq == "\\":
+            return "\\"
+        if seq == "/":
+            return "/"
+        if seq.startswith("u") and len(seq) == 5:
+            try:
+                return chr(int(seq[1:], 16))
+            except ValueError:
+                return m.group(0)
+        return m.group(0)
+
+    return re.sub(r'\\(u[0-9a-fA-F]{4}|[nrt"\\/])', _repl, raw_val)
+
+
+def _salvage_flat_json_fields(text: str) -> Optional[Dict[str, Any]]:
+    """Recover flat OCR/translation JSON fields even when values contain unescaped quotes or raw newlines."""
+    key_pattern = re.compile(
+        r'(?:^|[\{,\n])\s*"(detected_language|summary|original|translation|note|notes|confidence)"\s*:\s*"',
+        re.MULTILINE,
+    )
+    matches = list(key_pattern.finditer(text))
+    if not matches:
+        return None
+
+    result: Dict[str, Any] = {}
+    for idx, m in enumerate(matches):
+        key = m.group(1)
+        val_start = m.end()
+        if idx + 1 < len(matches):
+            next_start = matches[idx + 1].start()
+            raw_slice = text[val_start:next_start]
+        else:
+            raw_slice = text[val_start:]
+            raw_slice = re.sub(r'\s*\}\s*$', '', raw_slice)
+
+        raw_slice = re.sub(r'"\s*,?\s*$', '', raw_slice.rstrip())
+        val = _unescape_loose_json_string(raw_slice).strip()
+        if key == "notes":
+            if not result.get("note"):
+                result["note"] = val
+        else:
+            result[key] = val
+
+    if result.get("original") or result.get("translation") or result.get("summary"):
+        return result
+    return None
+
+
 def _salvage_truncated_json(text: str) -> Optional[Dict[str, Any]]:
     """Recover detected_language, summary, and all complete segment objects from truncated LLM JSON."""
     result: Dict[str, Any] = {}
@@ -1789,7 +1852,12 @@ def extract_json_from_text(text: str) -> Any:
                 except json.JSONDecodeError:
                     pass
 
-    # 3. Salvage partial/truncated JSON (e.g., long handwritten page hit token limit)
+    # 3a. Salvage flat OCR/translation JSON with unescaped inner quotes or raw newlines
+    flat_salvaged = _salvage_flat_json_fields(cleaned)
+    if flat_salvaged:
+        return flat_salvaged
+
+    # 3b. Salvage partial/truncated segments JSON (e.g., long handwritten page hit token limit)
     salvaged = _salvage_truncated_json(cleaned)
     if salvaged and salvaged.get("segments"):
         return salvaged
