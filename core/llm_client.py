@@ -549,19 +549,75 @@ def _encode_multipart(
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
-def _extract_texts_from_paddle_result(result_obj: Dict[str, Any]) -> List[str]:
-    texts: List[str] = []
+def _paddle_poly_to_bbox(poly: Any) -> Optional[List[float]]:
+    if not isinstance(poly, (list, tuple)) or len(poly) < 2:
+        return None
+    if len(poly) == 4 and all(isinstance(v, (int, float)) for v in poly):
+        return [float(v) for v in poly]
+    xs, ys = [], []
+    for pt in poly:
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+            try:
+                xs.append(float(pt[0]))
+                ys.append(float(pt[1]))
+            except Exception:
+                pass
+    if len(xs) >= 2 and len(ys) >= 2:
+        return [min(xs), min(ys), max(xs), max(ys)]
+    return None
+
+
+def _extract_pages_from_paddle_result(result_obj: Dict[str, Any]) -> List[Tuple[str, List[Dict[str, Any]]]]:
+    """Extract per-page (markdown_text, normalized_ocr_blocks) from PaddleOCR layoutParsingResults or ocrResults."""
+    pages_out: List[Tuple[str, List[Dict[str, Any]]]] = []
     for item in result_obj.get("layoutParsingResults") or []:
+        if not isinstance(item, dict):
+            continue
         md = (item.get("markdown") or {}).get("text")
-        if isinstance(md, str) and md.strip():
-            texts.append(md.strip())
-    if not texts:
+        txt = md.strip() if isinstance(md, str) else ""
+        pruned = item.get("prunedResult") or {}
+        pw = float(pruned.get("width") or item.get("width") or 0)
+        ph = float(pruned.get("height") or item.get("height") or 0)
+        blks: List[Dict[str, Any]] = []
+        for blk in pruned.get("parsing_res_list") or []:
+            if not isinstance(blk, dict):
+                continue
+            bt = str(blk.get("block_content") or blk.get("text") or blk.get("content") or "").strip()
+            raw_bb = _paddle_poly_to_bbox(blk.get("block_bbox") or blk.get("bbox"))
+            if bt and raw_bb:
+                nb = _normalize_bbox(raw_bb, pw, ph)
+                if nb:
+                    blks.append({"text": bt[:600], "bbox": nb})
+        if txt:
+            pages_out.append((txt, blks))
+    if not pages_out:
         for item in result_obj.get("ocrResults") or []:
+            if not isinstance(item, dict):
+                continue
             pruned = item.get("prunedResult") or {}
             rec_texts = pruned.get("rec_texts") or item.get("rec_texts") or []
-            if rec_texts:
-                texts.append("\n".join(str(x) for x in rec_texts if str(x).strip()))
-    return texts
+            if not rec_texts:
+                continue
+            txt = "\n".join(str(x) for x in rec_texts if str(x).strip())
+            pw = float(pruned.get("width") or item.get("width") or 0)
+            ph = float(pruned.get("height") or item.get("height") or 0)
+            boxes = pruned.get("rec_boxes") or item.get("rec_boxes") or pruned.get("dt_polys") or item.get("dt_polys") or []
+            blks = []
+            if isinstance(boxes, list) and len(boxes) == len(rec_texts):
+                for rt, rb in zip(rec_texts, boxes):
+                    rts = str(rt).strip()
+                    raw_bb = _paddle_poly_to_bbox(rb)
+                    if rts and raw_bb:
+                        nb = _normalize_bbox(raw_bb, pw, ph)
+                        if nb:
+                            blks.append({"text": rts[:600], "bbox": nb})
+            if txt:
+                pages_out.append((txt, blks))
+    return pages_out
+
+
+def _extract_texts_from_paddle_result(result_obj: Dict[str, Any]) -> List[str]:
+    return [t for t, _ in _extract_pages_from_paddle_result(result_obj)]
 
 
 def _http_raw_bytes(
@@ -858,7 +914,7 @@ def _run_paddleocr_async_job(
     else:
         raise RuntimeError(f"PaddleOCR 异步解析超时（已等待 {timeout} 秒，jobId: {job_id}）")
 
-    page_texts: List[str] = []
+    page_items: List[Tuple[str, List[Dict[str, Any]]]] = []
     md_url = result_url_obj.get("markdownUrl")
     json_url = result_url_obj.get("jsonUrl")
     dl_timeout = max(300, timeout)
@@ -881,27 +937,34 @@ def _run_paddleocr_async_job(
                 continue
             res_part = obj.get("result") if isinstance(obj, dict) else None
             if isinstance(res_part, dict):
-                extracted = _extract_texts_from_paddle_result(res_part)
+                extracted = _extract_pages_from_paddle_result(res_part)
                 if extracted:
-                    page_texts.extend(extracted)
-    if not page_texts and md_url:
+                    page_items.extend(extracted)
+    if not page_items and md_url:
         md_text = _http_raw(md_url, method="GET", timeout=dl_timeout, net_opts=net_opts).strip()
         if md_text:
-            page_texts.append(md_text)
+            page_items.append((md_text, []))
 
     base_page = max(1, int(start_page or 1))
     if return_pages:
         return {
             "detected_language": "",
-            "pages": [{"pdf_page": base_page + i, "original": txt} for i, txt in enumerate(page_texts) if txt.strip()],
+            "pages": [
+                {"pdf_page": base_page + i, "original": txt, "ocr_blocks": blks}
+                for i, (txt, blks) in enumerate(page_items)
+                if txt.strip()
+            ],
         }
 
-    full_text = "\n\n".join(page_texts).strip()
+    full_text = "\n\n".join(txt for txt, _ in page_items).strip()
+    all_blks: List[Dict[str, Any]] = []
+    for _, blks in page_items:
+        all_blks.extend(blks)
     return {
         "detected_language": "",
         "summary": "",
         "segments": [
-            {"id": "page_1", "original": full_text, "translation": "", "note": "", "confidence": "high"}
+            {"id": "page_1", "original": full_text, "translation": "", "note": "", "confidence": "high", "ocr_blocks": all_blks}
         ]
         if full_text
         else [],
@@ -956,13 +1019,16 @@ def run_paddleocr_extract(
     if err_code not in (None, 0):
         raise RuntimeError(f"PaddleOCR 返回错误 ({err_code})：{res.get('errorMsg') or json.dumps(res, ensure_ascii=False)[:240]}")
 
-    texts = _extract_texts_from_paddle_result(res.get("result") or {})
-    full_text = "\n\n".join(texts).strip()
+    page_items = _extract_pages_from_paddle_result(res.get("result") or {})
+    full_text = "\n\n".join(txt for txt, _ in page_items).strip()
+    all_blks: List[Dict[str, Any]] = []
+    for _, blks in page_items:
+        all_blks.extend(blks)
     return {
         "detected_language": "",
         "summary": "",
         "segments": [
-            {"id": "page_1", "original": full_text, "translation": "", "note": "", "confidence": "high"}
+            {"id": "page_1", "original": full_text, "translation": "", "note": "", "confidence": "high", "ocr_blocks": all_blks}
         ]
         if full_text
         else [],
@@ -1005,14 +1071,18 @@ def run_paddleocr_pdf_pages(
         err_code = res.get("errorCode")
         if err_code not in (None, 0):
             raise RuntimeError(f"本地飞桨返回错误 ({err_code})：{res.get('errorMsg') or json.dumps(res, ensure_ascii=False)[:240]}")
-        texts = _extract_texts_from_paddle_result(res.get("result") or {})
+        page_items = _extract_pages_from_paddle_result(res.get("result") or {})
         base_page = max(1, int(start_page or 1))
         if progress_cb:
             try:
-                progress_cb("download", 95, f"本地飞桨解析完成（共返回 {len(texts)} 页）")
+                progress_cb("download", 95, f"本地飞桨解析完成（共返回 {len(page_items)} 页）")
             except Exception:
                 pass
-        return [{"pdf_page": base_page + i, "original": txt} for i, txt in enumerate(texts) if txt.strip()]
+        return [
+            {"pdf_page": base_page + i, "original": txt, "ocr_blocks": blks}
+            for i, (txt, blks) in enumerate(page_items)
+            if txt.strip()
+        ]
 
     if "/ocr/jobs" not in url.lower():
         raise RuntimeError("云端整本 PDF 异步清洗需要飞桨新版异步地址：https://paddleocr.aistudio-app.com/api/v2/ocr/jobs")
