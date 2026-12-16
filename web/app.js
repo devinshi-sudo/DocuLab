@@ -783,16 +783,27 @@ function renderCurrentDocument(opts = {}) {
   renderQaHistory();
 }
 
+function sortDocsByNaturalName(list) {
+  return [...(list || [])].sort((a, b) => {
+    const na = (a && (a.filename || a.title || "")) || "";
+    const nb = (b && (b.filename || b.title || "")) || "";
+    return na.localeCompare(nb, undefined, { numeric: true, sensitivity: "base" });
+  });
+}
+
 function getCurrentFolderSiblings(doc = state.currentDoc) {
   const folder = getDocFolderName(doc);
   if (!folder) return { folder: "", docs: [], index: -1 };
-  const docs = state.documents.filter((d) => getDocFolderName(d) === folder);
+  const docs = sortDocsByNaturalName(state.documents.filter((d) => getDocFolderName(d) === folder));
   const index = doc ? docs.findIndex((d) => d.id === doc.id) : -1;
   return { folder, docs, index };
 }
 
 function syncRightPaneToPdfPage(pageNum) {
   if (!state.currentDoc || !state.viewer.isPdf) return;
+  if (typeof scheduleSilentNextPagePrefetch === "function") {
+    scheduleSilentNextPagePrefetch(2200);
+  }
   const segs = state.currentDoc.segments || [];
   const matchIdx = segs.findIndex((s) => getSegPdfPage(s) === pageNum);
   if (matchIdx >= 0) {
@@ -933,6 +944,9 @@ function scrollToPdfPage(pageNum, behavior = "smooth", opts = {}) {
   ensurePdfScrollPageRendered(pageNum);
   if (pageNum > 1) ensurePdfScrollPageRendered(pageNum - 1);
   if (pageNum < state.viewer.pdfTotal) ensurePdfScrollPageRendered(pageNum + 1);
+  if (!opts.silent && typeof scheduleSilentNextPagePrefetch === "function") {
+    scheduleSilentNextPagePrefetch(2000);
+  }
 }
 
 async function buildPdfScrollStack(pdfDoc, initialPage = 1) {
@@ -7518,6 +7532,7 @@ document.addEventListener("DOMContentLoaded", () => {
 const PREFETCH_STORAGE_KEY = "doculab_prefetch_next_page";
 let _prefetchTimer = null;
 let _prefetchBusy = false;
+let _prefetchPendingRetry = false;
 const _prefetchDoneKeys = new Set();
 
 function isSilentPrefetchEnabled() {
@@ -7541,9 +7556,10 @@ function scheduleSilentNextPagePrefetch(delayMs = 2500) {
 function getNextSiblingImageDoc(curDoc) {
   if (!curDoc) return null;
   const folder = getDocFolderName(curDoc);
-  const pool = folder
+  const rawPool = folder
     ? state.documents.filter((d) => getDocFolderName(d) === folder)
     : state.documents.filter((d) => !getDocFolderName(d));
+  const pool = sortDocsByNaturalName(rawPool);
   const idx = pool.findIndex((d) => String(d.id) === String(curDoc.id));
   if (idx < 0 || idx + 1 >= pool.length) return null;
   for (let i = idx + 1; i < pool.length; i++) {
@@ -7582,7 +7598,10 @@ function buildPrefetchPrevContext(sourceDoc, isPdf, curPdfPage) {
 
 async function runSilentNextPagePrefetch() {
   if (!isSilentPrefetchEnabled()) return;
-  if (_prefetchBusy) return;
+  if (_prefetchBusy) {
+    _prefetchPendingRetry = true;
+    return;
+  }
   if (!state.currentDoc) return;
   if ((typeof batchCtrl !== "undefined" && batchCtrl && batchCtrl.running) ||
       (typeof orientState !== "undefined" && orientState && orientState.running) ||
@@ -7689,10 +7708,16 @@ async function runSilentNextPagePrefetch() {
         toast(`后台已备好下一页（第 ${nextPage} 页原文与译文）`, "info");
       }
     } catch (err) {
-      console.warn("[DocuLab] 后台静默预识别跳过：", err && err.message ? err.message : err);
+      const msg = (err && err.message ? String(err.message) : String(err || "")).slice(0, 80);
+      console.warn("[DocuLab] 后台静默预识别跳过：", msg);
+      if (msg) toast(`后台预识别暂时跳过：${msg}`, "warning");
     } finally {
       endAiTask(taskId);
       _prefetchBusy = false;
+      if (_prefetchPendingRetry) {
+        _prefetchPendingRetry = false;
+        scheduleSilentNextPagePrefetch(900);
+      }
     }
     return;
   }
@@ -7765,10 +7790,16 @@ async function runSilentNextPagePrefetch() {
         toast(`后台已备好下一张：${nextTitle}`, "info");
       }
     } catch (err) {
-      console.warn("[DocuLab] 后台静默预识别跳过：", err && err.message ? err.message : err);
+      const msg = (err && err.message ? String(err.message) : String(err || "")).slice(0, 80);
+      console.warn("[DocuLab] 后台静默预识别跳过：", msg);
+      if (msg) toast(`后台预识别暂时跳过：${msg}`, "warning");
     } finally {
       endAiTask(taskId);
       _prefetchBusy = false;
+      if (_prefetchPendingRetry) {
+        _prefetchPendingRetry = false;
+        scheduleSilentNextPagePrefetch(900);
+      }
     }
   }
 }
