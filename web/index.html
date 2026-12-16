@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>史师傅厨房 · AI 史料研读工作台</title>
   <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
-  <link rel="stylesheet" href="/styles.css?v=3.7.0" />
+  <link rel="stylesheet" href="/styles.css?v=3.8.0" />
   <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
 </head>
 <body>
@@ -268,6 +268,7 @@
               <canvas id="pdfCanvas" class="scan-media hidden"></canvas>
               <div id="pdfScrollStack" class="pdf-scroll-stack hidden"></div>
               <div id="cropRect" class="crop-rect hidden"></div>
+              <div id="ocrLocateHighlight" class="ocr-locate-highlight hidden"><span id="ocrLocateTag" class="ocr-locate-tag"></span></div>
               <div id="cropActionPop" class="crop-action-pop hidden">
                 <button class="btn btn-ai-primary btn-xs" id="btnRunCropOcr"><svg class="ui-ic ui-ic-xs"><use href="#ic-search"/></svg>识别选中区域</button>
                 <button class="btn btn-ghost btn-xs" id="btnCancelCrop">取消</button>
@@ -1257,6 +1258,6 @@
     </button>
   </div>
 
-  <script src="/app.js?v=3.7.0"></script>
+  <script src="/app.js?v=3.8.0"></script>
 </body>
 </html>

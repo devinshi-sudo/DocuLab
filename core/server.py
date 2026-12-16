@@ -20,8 +20,8 @@ from typing import Any, Dict, Optional, Tuple
 from core import citation_formatter, llm_client, obsidian_exporter, storage, updater
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "3.7.0"
-RELEASE_DATE = "2026-12-11"
+APP_VERSION = "3.8.0"
+RELEASE_DATE = "2026-12-16"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}
 _SERVICE_ACTIVE = True
@@ -916,6 +916,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     if pdf_page is not None:
                         seg["pdf_page"] = pdf_page
                     seg.setdefault("user_note", "")
+                    seg["ocr_engine"] = used_model_label
                 active_index = 0
                 if bool(body.get("append", False)) and doc.get("segments"):
                     existing_segs = list(doc["segments"])
@@ -926,9 +927,21 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     ]
                     if same_idx:
                         pos = same_idx[0]
-                        prev_user_note = existing_segs[pos].get("user_note", "")
-                        if prev_user_note and new_segs:
-                            new_segs[0]["user_note"] = prev_user_note
+                        prev_seg = existing_segs[pos]
+                        prev_user_note = prev_seg.get("user_note", "")
+                        if new_segs:
+                            if prev_user_note:
+                                new_segs[0]["user_note"] = prev_user_note
+                            if not new_segs[0].get("ocr_blocks") and prev_seg.get("ocr_blocks"):
+                                new_segs[0]["ocr_blocks"] = prev_seg["ocr_blocks"]
+                            prev_orig_txt = (prev_seg.get("original") or "").strip()
+                            new_orig_txt = (new_segs[0].get("original") or "").strip()
+                            if prev_orig_txt and new_orig_txt and prev_orig_txt != new_orig_txt:
+                                new_segs[0]["alt_ocr_text"] = prev_orig_txt
+                                new_segs[0]["alt_ocr_engine"] = prev_seg.get("ocr_engine") or "上一版识别"
+                            elif prev_seg.get("alt_ocr_text"):
+                                new_segs[0]["alt_ocr_text"] = prev_seg["alt_ocr_text"]
+                                new_segs[0]["alt_ocr_engine"] = prev_seg.get("alt_ocr_engine") or ""
                         existing_segs = [s for i, s in enumerate(existing_segs) if i not in same_idx]
                         for j, seg in enumerate(new_segs):
                             existing_segs.insert(pos + j, seg)
@@ -940,9 +953,21 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     for idx, seg in enumerate(final_segs):
                         seg["id"] = f"page_{idx + 1}"
                 else:
-                    # Preserve existing page-1 user_note if re-OCRing single image
-                    if doc.get("segments") and doc["segments"][0].get("user_note") and new_segs:
-                        new_segs[0]["user_note"] = doc["segments"][0]["user_note"]
+                    # Preserve existing page-1 user_note, ocr_blocks, and archive previous OCR into alt_ocr_text
+                    if doc.get("segments") and new_segs:
+                        prev_s0 = doc["segments"][0]
+                        if prev_s0.get("user_note"):
+                            new_segs[0]["user_note"] = prev_s0["user_note"]
+                        if not new_segs[0].get("ocr_blocks") and prev_s0.get("ocr_blocks"):
+                            new_segs[0]["ocr_blocks"] = prev_s0["ocr_blocks"]
+                        p0_orig = (prev_s0.get("original") or "").strip()
+                        n0_orig = (new_segs[0].get("original") or "").strip()
+                        if p0_orig and n0_orig and p0_orig != n0_orig:
+                            new_segs[0]["alt_ocr_text"] = p0_orig
+                            new_segs[0]["alt_ocr_engine"] = prev_s0.get("ocr_engine") or "上一版识别"
+                        elif prev_s0.get("alt_ocr_text"):
+                            new_segs[0]["alt_ocr_text"] = prev_s0["alt_ocr_text"]
+                            new_segs[0]["alt_ocr_engine"] = prev_s0.get("alt_ocr_engine") or ""
                     final_segs = new_segs
                     active_index = 0
 
@@ -1168,11 +1193,34 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 pdf_bytes = Path(doc["file_path"]).read_bytes()
                 fname = doc.get("filename") or f"{doc['title']}.pdf"
                 if prov.get("api_type") == "mineru":
-                    pages = llm_client.run_mineru_parse_file(
-                        prov, pdf_bytes, filename=fname, model_id=mid,
-                        page_ranges=page_ranges, start_page=start_page, end_page=end_page, timeout=900,
-                        net_opts=_get_net_opts(provider=prov), progress_cb=_report_progress,
-                    )
+                    is_selfhosted_mineru = "mineru.net" not in (prov.get("base_url") or "").lower()
+                    chunk_size = 15
+                    if is_selfhosted_mineru and end_page is not None and (end_page - start_page + 1) > chunk_size:
+                        pages = []
+                        chunks = [
+                            (c_start, min(end_page, c_start + chunk_size - 1))
+                            for c_start in range(start_page, end_page + 1, chunk_size)
+                        ]
+                        for ci, (c_start, c_end) in enumerate(chunks, 1):
+                            def _chunk_prog(stage: str, pct: int, detail: str, _ci=ci, _cn=len(chunks), _cs=c_start, _ce=c_end) -> None:
+                                base_p = int(((_ci - 1) / max(1, _cn)) * 90)
+                                span_p = int((pct / 100.0) * (90.0 / max(1, _cn)))
+                                _report_progress(stage, min(95, 5 + base_p + span_p), f"[分批 {_ci}/{_cn} · 第 {_cs}–{_ce} 页] {detail}")
+                            sub_pages = llm_client.run_mineru_parse_file(
+                                prov, pdf_bytes, filename=fname, model_id=mid,
+                                page_ranges=f"{c_start}-{c_end}", start_page=c_start, end_page=c_end, timeout=900,
+                                net_opts=_get_net_opts(provider=prov), progress_cb=_chunk_prog,
+                            )
+                            pages.extend(sub_pages)
+                    else:
+                        pages = llm_client.run_mineru_parse_file(
+                            prov, pdf_bytes, filename=fname, model_id=mid,
+                            page_ranges=page_ranges, start_page=start_page, end_page=end_page, timeout=900,
+                            net_opts=_get_net_opts(provider=prov), progress_cb=_report_progress,
+                        )
+                    eng_label = f"{prov['name']} ({mid or 'auto'})"
+                    for pg_item in pages:
+                        pg_item.setdefault("ocr_engine", eng_label)
                 else:
                     pages = llm_client.run_paddleocr_pdf_pages(
                         prov, pdf_bytes, filename=fname, model_id=mid,

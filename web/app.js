@@ -1527,6 +1527,211 @@ async function switchToSegment(idx, opts = {}) {
   }
 }
 
+
+// ---------------- v3.8.0: Scan Highlight Sync & Dual-Engine Variant Proofreading ----------------
+let _locateTimer = null;
+
+function clearSourceLocateHighlight() {
+  const el = $("#ocrLocateHighlight");
+  if (el) el.classList.add("hidden");
+}
+
+function _normMatchStr(s) {
+  return String(s || "").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
+function _bigramSim(a, b) {
+  if (!a || !b) return 0;
+  if (b.includes(a)) return 1.0;
+  if (a.includes(b) && b.length >= 4) return 0.9;
+  const makeGrams = (str) => {
+    const m = new Map();
+    if (str.length < 2) { m.set(str, 1); return m; }
+    for (let i = 0; i < str.length - 1; i++) {
+      const g = str.slice(i, i + 2);
+      m.set(g, (m.get(g) || 0) + 1);
+    }
+    return m;
+  };
+  const ga = makeGrams(a);
+  const gb = makeGrams(b);
+  let hit = 0;
+  let totalA = 0;
+  ga.forEach((cnt, g) => {
+    totalA += cnt;
+    if (gb.has(g)) hit += Math.min(cnt, gb.get(g));
+  });
+  return totalA ? hit / totalA : 0;
+}
+
+function _getActiveScanMediaEl(seg) {
+  const dropZone = $("#dropZone");
+  if (!dropZone) return null;
+  if (state.viewer && state.viewer.isPdf) {
+    const stack = $("#pdfScrollStack");
+    if (stack && !stack.classList.contains("hidden")) {
+      const pn = (seg && seg.pdf_page) || state.viewer.pdfPage || 1;
+      const pgCanvas = stack.querySelector(`[data-page="${pn}"] canvas`);
+      if (pgCanvas && pgCanvas.getBoundingClientRect().width > 10) return pgCanvas;
+    }
+    const single = $("#pdfCanvas");
+    if (single && !single.classList.contains("hidden") && single.getBoundingClientRect().width > 10) return single;
+    return null;
+  }
+  const img = $("#docImage");
+  if (img && !img.classList.contains("hidden") && img.getBoundingClientRect().width > 10) return img;
+  return null;
+}
+
+function locateTextOnSource(queryText, seg, selStart = -1, selEnd = -1) {
+  const q = String(queryText || "").trim();
+  if (q.length < 2 || !seg) {
+    clearSourceLocateHighlight();
+    return;
+  }
+  const dropZone = $("#dropZone");
+  const hl = $("#ocrLocateHighlight");
+  const tag = $("#ocrLocateTag");
+  const media = _getActiveScanMediaEl(seg);
+  if (!dropZone || !hl || !media) {
+    clearSourceLocateHighlight();
+    return;
+  }
+
+  const normQ = _normMatchStr(q);
+  const blocks = Array.isArray(seg.ocr_blocks) ? seg.ocr_blocks.filter((b) => b && Array.isArray(b.bbox) && b.bbox.length === 4) : [];
+  let box = null;
+  let isApprox = false;
+
+  if (blocks.length && normQ.length >= 2) {
+    const scored = blocks.map((b) => {
+      const nb = _normMatchStr(b.text);
+      const exact = nb && (nb.includes(normQ) || (normQ.length >= 8 && normQ.includes(nb)));
+      const score = exact ? 1.0 : _bigramSim(normQ, nb);
+      return { b, score, exact };
+    });
+    scored.sort((x, y) => y.score - x.score);
+    const top = scored[0];
+    if (top && top.score >= 0.30) {
+      // If selection spans multiple blocks, union all blocks with strong overlap
+      const hits = scored.filter((x) => x.exact || x.score >= Math.max(0.45, top.score - 0.18)).slice(0, 4);
+      let x1 = 1, y1 = 1, x2 = 0, y2 = 0;
+      hits.forEach((h) => {
+        x1 = Math.min(x1, h.b.bbox[0]);
+        y1 = Math.min(y1, h.b.bbox[1]);
+        x2 = Math.max(x2, h.b.bbox[2]);
+        y2 = Math.max(y2, h.b.bbox[3]);
+      });
+      box = [x1, y1, x2, y2];
+    }
+  }
+
+  if (!box) {
+    // Graceful fallback: soft horizontal reading band by relative line position
+    const full = String(seg.original || "");
+    if (!full) { clearSourceLocateHighlight(); return; }
+    let sIdx = selStart >= 0 ? selStart : full.indexOf(q);
+    if (sIdx < 0) sIdx = full.toLowerCase().indexOf(q.toLowerCase());
+    if (sIdx < 0) { clearSourceLocateHighlight(); return; }
+    const eIdx = selEnd > sIdx ? selEnd : Math.min(full.length, sIdx + q.length);
+    const totalLen = Math.max(1, full.length);
+    const y1 = Math.max(0.02, Math.min(0.90, (sIdx / totalLen) * 0.92 + 0.03));
+    const y2 = Math.max(y1 + 0.06, Math.min(0.97, (eIdx / totalLen) * 0.92 + 0.08));
+    box = [0.03, y1, 0.97, y2];
+    isApprox = true;
+  }
+
+  const mRect = media.getBoundingClientRect();
+  const dRect = dropZone.getBoundingClientRect();
+  const pad = isApprox ? 0 : 4;
+  const left = (mRect.left - dRect.left) + dropZone.scrollLeft + box[0] * mRect.width - pad;
+  const top = (mRect.top - dRect.top) + dropZone.scrollTop + box[1] * mRect.height - pad;
+  const width = Math.max(18, (box[2] - box[0]) * mRect.width + pad * 2);
+  const height = Math.max(16, (box[3] - box[1]) * mRect.height + pad * 2);
+
+  hl.style.left = `${Math.round(left)}px`;
+  hl.style.top = `${Math.round(top)}px`;
+  hl.style.width = `${Math.round(width)}px`;
+  hl.style.height = `${Math.round(height)}px`;
+  hl.classList.toggle("is-approx", isApprox);
+  if (tag) tag.textContent = isApprox ? "大致行区定位（接入 MinerU 可逐行精准框选）" : "原图精准定位";
+  hl.classList.remove("hidden");
+
+  // Smoothly scroll dropZone so highlight is centered
+  const targetScrollTop = Math.max(0, top - dropZone.clientHeight * 0.35);
+  const targetScrollLeft = Math.max(0, left - dropZone.clientWidth * 0.25);
+  dropZone.scrollTo({ top: targetScrollTop, left: targetScrollLeft, behavior: "smooth" });
+}
+
+function _tokenizeDiff(text) {
+  const tokens = [];
+  const re = /\d+(?:[.,:/-]\d+)*|[A-Za-z]+(?:['’-][A-Za-z]+)*|\n+|[^\S\n]+|[\u4e00-\u9fff]|./g;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    tokens.push(m[0]);
+  }
+  return tokens;
+}
+
+function computeOcrDiff(curText, altText) {
+  const a = _tokenizeDiff(curText).filter((t) => !/^[^\S\n]+$/.test(t) || t === " ");
+  const b = _tokenizeDiff(altText).filter((t) => !/^[^\S\n]+$/.test(t) || t === " ");
+  // Bound DP size for instant responsiveness
+  const maxN = 450;
+  const aa = a.slice(0, maxN);
+  const bb = b.slice(0, maxN);
+  const n = aa.length, m = bb.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      if (aa[i] === bb[j]) dp[i][j] = dp[i + 1][j + 1] + 1;
+      else dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+    }
+  }
+  const ops = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && aa[i] === bb[j]) {
+      ops.push({ type: "eq", text: aa[i] });
+      i++; j++;
+    } else if (i < n && (j >= m || dp[i + 1][j] >= dp[i][j + 1])) {
+      ops.push({ type: "cur", text: aa[i] });
+      i++;
+    } else {
+      ops.push({ type: "alt", text: bb[j] });
+      j++;
+    }
+  }
+  // Merge adjacent cur/alt into concise diff items
+  const merged = [];
+  let numDiffs = 0, wordDiffs = 0;
+  let k = 0;
+  while (k < ops.length) {
+    if (ops[k].type === "eq") {
+      let s = ops[k].text;
+      k++;
+      while (k < ops.length && ops[k].type === "eq") { s += ops[k].text; k++; }
+      merged.push({ type: "eq", text: s });
+    } else {
+      let curBuf = "", altBuf = "";
+      while (k < ops.length && ops[k].type !== "eq") {
+        if (ops[k].type === "cur") curBuf += ops[k].text;
+        else altBuf += ops[k].text;
+        k++;
+      }
+      const cTrim = curBuf.trim(), aTrim = altBuf.trim();
+      if (!cTrim && !aTrim) {
+        merged.push({ type: "eq", text: curBuf || altBuf });
+      } else {
+        const isNum = /\d/.test(cTrim) || /\d/.test(aTrim);
+        if (isNum) numDiffs++; else wordDiffs++;
+        merged.push({ type: "diff", cur: curBuf, alt: altBuf, isNum });
+      }
+    }
+  }
+  return { items: merged, numDiffs, wordDiffs, totalDiffs: numDiffs + wordDiffs, truncated: a.length > maxN || b.length > maxN };
+}
+
 function renderSegments() {
   const container = $("#segmentsContainer");
   container.className = `segments-container mode-${state.viewMode}`;
@@ -1572,6 +1777,9 @@ function renderSegments() {
   const conf = seg.confidence || "high";
   const confText = conf === "high" ? "高置信" : conf === "medium" ? "需核对" : "字迹模糊";
   const srcRef = seg.source_ref || (state.currentDoc && state.currentDoc.filename) || "";
+  clearSourceLocateHighlight();
+  const hasAltOcr = Boolean((seg.alt_ocr_text || "").trim() && (seg.alt_ocr_text || "").trim() !== (seg.original || "").trim());
+  const diffInfo = hasAltOcr ? computeOcrDiff(seg.original || "", seg.alt_ocr_text || "") : null;
 
   // Single-page focus view: show ONLY the active page so original & translation fill full height cleanly
   container.innerHTML = `
@@ -1583,10 +1791,25 @@ function renderSegments() {
             ${srcRef ? `<span class="src-badge" title="内容来源：${escapeHtml(srcRef)}">来源：${escapeHtml(srcRef)}</span>` : ""}
           </div>
           <div class="btn-row">
+            ${diffInfo && diffInfo.totalDiffs > 0 ? `<button class="btn btn-xs btn-ocr-diff" id="btnToggleOcrDiff" title="展开双源 OCR 异文核校（点击差异词可在左图定位）">异文核校 (${diffInfo.totalDiffs})</button>` : ""}
             <button class="btn btn-soft btn-xs btn-polish-seg" data-index="${idx}" title="精细润色或重译本页译文">✨ 润色本页</button>
             <button class="icon-btn btn-del-seg" data-index="${idx}" title="删除此页">✕</button>
           </div>
         </div>
+        ${diffInfo && diffInfo.totalDiffs > 0 ? `
+        <div class="ocr-diff-panel hidden" id="ocrDiffPanel">
+          <div class="ocr-diff-head">
+            <div class="ocr-diff-stats">
+              <span><strong>双源异文核校</strong>：当前（${escapeHtml(seg.ocr_engine || "当前版本")}） vs 对比底稿（${escapeHtml(seg.alt_ocr_engine || "上一版识别")}）</span>
+              ${diffInfo.numDiffs ? `<span class="ocr-diff-pill num">数字异文 ${diffInfo.numDiffs} 处</span>` : ""}
+              ${diffInfo.wordDiffs ? `<span class="ocr-diff-pill word">字词分歧 ${diffInfo.wordDiffs} 处</span>` : ""}
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-ghost btn-xs" id="btnAdoptAltOcr" title="与对比底稿互换原文（不丢失当前版本，可随时换回）">⇄ 切换采用对比底稿</button>
+            </div>
+          </div>
+          <div class="ocr-diff-body" id="ocrDiffBody"></div>
+        </div>` : ""}
         <div class="segment-body">
           <div class="seg-col seg-col-orig">
             <div class="seg-col-label">原文 (Original · 保留原版面相对位置)</div>
@@ -1606,6 +1829,76 @@ function renderSegments() {
   if ($("#docNotesInput")) $("#docNotesInput").value = seg.user_note || fallbackLegacyNote;
   if ($("#pageNoteBadge")) $("#pageNoteBadge").textContent = `当前联动：${label}`;
   if ($("#userNoteBadge")) $("#userNoteBadge").textContent = `当前联动：${label}`;
+
+  // v3.8.0: Mouse-select on original text -> highlight corresponding location on left scan
+  const origTa = container.querySelector(".seg-orig-input");
+  if (origTa) {
+    const triggerLocate = () => {
+      clearTimeout(_locateTimer);
+      _locateTimer = setTimeout(() => {
+        const s = origTa.selectionStart ?? 0;
+        const e = origTa.selectionEnd ?? 0;
+        if (e - s >= 2) {
+          const picked = origTa.value.slice(s, e);
+          locateTextOnSource(picked, seg, s, e);
+        } else {
+          clearSourceLocateHighlight();
+        }
+      }, 60);
+    };
+    origTa.addEventListener("mouseup", triggerLocate);
+    origTa.addEventListener("keyup", triggerLocate);
+  }
+
+  // v3.8.0: Dual-engine variant proofreading panel interactions
+  if (diffInfo && diffInfo.totalDiffs > 0) {
+    const diffBtn = $("#btnToggleOcrDiff");
+    const diffPanel = $("#ocrDiffPanel");
+    const diffBody = $("#ocrDiffBody");
+    const adoptBtn = $("#btnAdoptAltOcr");
+    if (diffBody) {
+      diffBody.innerHTML = diffInfo.items.map((it, di) => {
+        if (it.type === "eq") return escapeHtml(it.text);
+        const cls = it.isNum ? "diff-tok diff-tok-num" : "diff-tok diff-tok-chg";
+        const curShown = it.cur ? escapeHtml(it.cur) : "∅";
+        const altShown = it.alt ? `<span class="diff-tok-alt">${escapeHtml(it.alt)}</span>` : "";
+        const tip = `${it.isNum ? "数字异文" : "字词分歧"} · 点击在左图定位原位`;
+        return `<span class="${cls}" data-di="${di}" title="${tip}">${curShown}${altShown}</span>`;
+      }).join("");
+      diffBody.querySelectorAll(".diff-tok").forEach((el) => {
+        el.addEventListener("click", () => {
+          const di = Number(el.dataset.di);
+          const it = diffInfo.items[di];
+          if (!it) return;
+          // Build short surrounding context (~18 chars) for rock-solid bbox matching
+          const prevEq = (di > 0 && diffInfo.items[di - 1].type === "eq") ? diffInfo.items[di - 1].text.slice(-10) : "";
+          const nextEq = (di + 1 < diffInfo.items.length && diffInfo.items[di + 1].type === "eq") ? diffInfo.items[di + 1].text.slice(0, 10) : "";
+          const query = (prevEq + (it.cur || it.alt || "") + nextEq).trim() || (it.cur || it.alt || "");
+          locateTextOnSource(query, seg);
+        });
+      });
+    }
+    if (diffBtn && diffPanel) {
+      diffBtn.addEventListener("click", () => {
+        const opening = diffPanel.classList.contains("hidden");
+        diffPanel.classList.toggle("hidden", !opening);
+        diffBtn.classList.toggle("active", opening);
+      });
+    }
+    if (adoptBtn) {
+      adoptBtn.addEventListener("click", async () => {
+        const oldCur = seg.original || "";
+        const oldEng = seg.ocr_engine || "当前版本";
+        seg.original = seg.alt_ocr_text || "";
+        seg.ocr_engine = seg.alt_ocr_engine || "对比底稿";
+        seg.alt_ocr_text = oldCur;
+        seg.alt_ocr_engine = oldEng;
+        renderSegments();
+        toast("已切换采用对比底稿（原版本已互换保留，可随时切回）", "success");
+        await saveCurrentDocument(true);
+      });
+    }
+  }
 }
 
 function collectSegmentsFromDOM() {
@@ -1622,6 +1915,10 @@ function collectSegmentsFromDOM() {
     custom_label: seg.custom_label || "",
     confidence: seg.confidence || "high",
     source_ref: seg.source_ref || "",
+    ocr_blocks: Array.isArray(seg.ocr_blocks) ? seg.ocr_blocks : [],
+    ocr_engine: seg.ocr_engine || "",
+    alt_ocr_text: seg.alt_ocr_text || "",
+    alt_ocr_engine: seg.alt_ocr_engine || "",
   }));
 }
 

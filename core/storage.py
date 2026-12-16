@@ -1492,6 +1492,14 @@ def import_document_pages(doc_id: str, pages: List[Dict[str, Any]], overwrite: b
         if not orig:
             continue
         prev = by_page.get(pn, {})
+        prev_orig = _safe_str(prev.get("original"), "").strip()
+        alt_txt = prev.get("alt_ocr_text", "")
+        alt_eng = prev.get("alt_ocr_engine", "")
+        if prev_orig and prev_orig != orig:
+            alt_txt = prev_orig
+            alt_eng = _safe_str(prev.get("ocr_engine"), "") or "上一版识别"
+        new_blocks = p.get("ocr_blocks") if isinstance(p.get("ocr_blocks"), list) and p.get("ocr_blocks") else prev.get("ocr_blocks", [])
+        new_eng = _safe_str(p.get("ocr_engine"), "") or prev.get("ocr_engine", "")
         merged_map[pn] = {
             "id": f"page_{pn}",
             "original": orig,
@@ -1501,6 +1509,10 @@ def import_document_pages(doc_id: str, pages: List[Dict[str, Any]], overwrite: b
             "confidence": p.get("confidence", "high"),
             "pdf_page": pn,
             "source_ref": p.get("source_ref") or f"{fname} · 第 {pn}/{total_pages} 页",
+            "ocr_blocks": new_blocks,
+            "ocr_engine": new_eng,
+            "alt_ocr_text": alt_txt,
+            "alt_ocr_engine": alt_eng,
         }
 
     ordered = [merged_map[k] for k in sorted(merged_map.keys())]

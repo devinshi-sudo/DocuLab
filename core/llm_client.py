@@ -1037,11 +1037,42 @@ def run_paddleocr_pdf_pages(
 
 # ---------------- MinerU Document Parsing API (Official Cloud + Self-Hosted) ----------------
 
+
+def _normalize_bbox(raw_bbox: Any, page_w: float = 0.0, page_h: float = 0.0) -> Optional[List[float]]:
+    """Normalize a MinerU/PaddleOCR [x1, y1, x2, y2] bbox into [0..1] floats."""
+    if not isinstance(raw_bbox, (list, tuple)) or len(raw_bbox) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = [float(v) for v in raw_bbox]
+    except Exception:
+        return None
+    if x2 <= x1 or y2 <= y1:
+        return None
+    max_v = max(abs(x1), abs(y1), abs(x2), abs(y2))
+    if max_v <= 1.05:
+        nx1, ny1, nx2, ny2 = x1, y1, x2, y2
+    elif page_w > 1.0 and page_h > 1.0 and x2 <= page_w * 1.05 and y2 <= page_h * 1.05:
+        nx1, ny1, nx2, ny2 = x1 / page_w, y1 / page_h, x2 / page_w, y2 / page_h
+    elif max_v <= 1005.0:
+        # MinerU content_list / VLM standard 0..1000 coordinate space
+        nx1, ny1, nx2, ny2 = x1 / 1000.0, y1 / 1000.0, x2 / 1000.0, y2 / 1000.0
+    else:
+        return None
+    nx1 = max(0.0, min(1.0, round(nx1, 4)))
+    ny1 = max(0.0, min(1.0, round(ny1, 4)))
+    nx2 = max(0.0, min(1.0, round(nx2, 4)))
+    ny2 = max(0.0, min(1.0, round(ny2, 4)))
+    if nx2 - nx1 < 0.002 or ny2 - ny1 < 0.002:
+        return None
+    return [nx1, ny1, nx2, ny2]
+
+
 def _group_mineru_content_list_by_page(content_list: Any, start_page: int = 1) -> List[Dict[str, Any]]:
     """Group MinerU content_list blocks by 0-based page_idx into clean per-page Markdown with accurate PDF page mapping."""
     if not isinstance(content_list, list):
         return []
     pages_map: Dict[int, List[str]] = {}
+    blocks_map: Dict[int, List[Dict[str, Any]]] = {}
     for blk in content_list:
         if not isinstance(blk, dict):
             continue
@@ -1068,6 +1099,9 @@ def _group_mineru_content_list_by_page(content_list: Any, start_page: int = 1) -
                 text = f"{'#' * lvl} {text}"
         if text:
             pages_map.setdefault(pidx, []).append(text)
+            nb = _normalize_bbox(blk.get("bbox"))
+            if nb:
+                blocks_map.setdefault(pidx, []).append({"text": text[:600], "bbox": nb})
     if not pages_map:
         return []
     base_page = max(1, int(start_page or 1))
@@ -1075,7 +1109,11 @@ def _group_mineru_content_list_by_page(content_list: Any, start_page: int = 1) -
     # If MinerU re-indexed a page_ranges batch starting from 0, shift back to true PDF page numbers
     shift = (base_page - 1) if (base_page > 1 and min_pidx < base_page - 1) else 0
     return [
-        {"pdf_page": pidx + 1 + shift, "original": "\n\n".join(pages_map[pidx]).strip()}
+        {
+            "pdf_page": pidx + 1 + shift,
+            "original": "\n\n".join(pages_map[pidx]).strip(),
+            "ocr_blocks": blocks_map.get(pidx, []),
+        }
         for pidx in sorted(pages_map.keys())
         if pages_map[pidx]
     ]
@@ -1165,6 +1203,7 @@ def _extract_mineru4_pages_from_doc(doc_obj: Any, start_page: int = 1) -> List[D
     if not isinstance(raw_pages, list) or not raw_pages:
         return []
     pages_map: Dict[int, List[str]] = {}
+    blocks_map: Dict[int, List[Dict[str, Any]]] = {}
     for idx, pg in enumerate(raw_pages):
         if not isinstance(pg, dict):
             continue
@@ -1173,24 +1212,38 @@ def _extract_mineru4_pages_from_doc(doc_obj: Any, start_page: int = 1) -> List[D
             pidx = int(pidx_raw) if pidx_raw is not None else idx
         except Exception:
             pidx = idx
+        psize = pg.get("page_size") or pg.get("size") or []
+        pw = float(psize[0]) if isinstance(psize, (list, tuple)) and len(psize) >= 2 else float(pg.get("width") or 0)
+        ph = float(psize[1]) if isinstance(psize, (list, tuple)) and len(psize) >= 2 else float(pg.get("height") or 0)
         blocks = pg.get("blocks") or pg.get("para_blocks") or pg.get("preproc_blocks") or []
         texts: List[str] = []
+        page_blks: List[Dict[str, Any]] = []
         if isinstance(blocks, list):
             for blk in blocks:
                 t = _extract_mineru4_block_text(blk)
                 if t:
                     texts.append(t)
+                    if isinstance(blk, dict):
+                        nb = _normalize_bbox(blk.get("bbox"), pw, ph)
+                        if nb:
+                            page_blks.append({"text": t[:600], "bbox": nb})
         elif isinstance(pg.get("markdown"), str) and pg["markdown"].strip():
             texts.append(pg["markdown"].strip())
         if texts:
             pages_map.setdefault(pidx, []).extend(texts)
+        if page_blks:
+            blocks_map.setdefault(pidx, []).extend(page_blks)
     if not pages_map:
         return []
     base_page = max(1, int(start_page or 1))
     min_pidx = min(pages_map.keys())
     shift = (base_page - 1) if (base_page > 1 and min_pidx < base_page - 1) else 0
     return [
-        {"pdf_page": pidx + 1 + shift, "original": "\n\n".join(pages_map[pidx]).strip()}
+        {
+            "pdf_page": pidx + 1 + shift,
+            "original": "\n\n".join(pages_map[pidx]).strip(),
+            "ocr_blocks": blocks_map.get(pidx, []),
+        }
         for pidx in sorted(pages_map.keys())
         if pages_map[pidx]
     ]
@@ -1462,7 +1515,7 @@ def run_mineru_parse_file(
     if is_v4_selfhosted:
         form_fields_v4: Dict[str, str] = {
             "ocr_mode": "auto",
-            "wait_timeout": str(min(3600, max(30, xfer_timeout))),
+            "wait_timeout": "15",
         }
         # Per MinerU 4.3 spec: omit 'tier' when auto/vlm/pipeline so server chooses standard->basic->flash->advanced
         if backend_ver.lower() in ("flash", "basic", "standard", "advanced"):
