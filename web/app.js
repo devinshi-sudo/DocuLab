@@ -3287,27 +3287,14 @@ async function triggerOcr(includeTranslation, opts = {}) {
 
 function getReadyOcrModelChoices() {
   const choices = [];
-  for (const p of (state.providers || [])) {
-    if (!p) continue;
-    const isLocalMineru = p.api_type === "mineru" && !(p.base_url || "").toLowerCase().includes("mineru.net");
-    const isLocalPaddle = p.api_type === "paddleocr" && !(p.base_url || "").toLowerCase().includes("aistudio-app.com") && !(p.base_url || "").toLowerCase().includes("/ocr/jobs");
-    const ready = (p.id === "ollama")
-      ? Boolean(p.enabled)
-      : (isLocalMineru || isLocalPaddle)
-        ? Boolean(p.enabled && (p.base_url || "").trim())
-        : Boolean((p.api_key || "").trim());
-    if (!ready) continue;
-    const models = Array.isArray(p.models) ? p.models : [];
-    const visionModels = models.filter((m) => m && m.vision);
-    const list = (p.api_type === "mineru" || p.api_type === "paddleocr")
-      ? (models.length ? models : [{ id: p.api_type === "mineru" ? "auto" : "PaddleOCR-VL-1.6", name: p.name }])
-      : (visionModels.length ? visionModels : models);
-    for (const m of list) {
+  const groups = getVerifiedModelGroups("ocr");
+  for (const { provider: p, models } of groups) {
+    for (const m of models) {
       choices.push({
         providerId: p.id,
         providerName: p.name,
         modelId: m.id,
-        label: `${p.name} / ${m.name || m.id}`,
+        label: `${p.name} / ${m.id}`,
       });
     }
   }
@@ -3322,7 +3309,7 @@ function openReocrCompareModal() {
   if (!modal || !sel) return;
   const choices = getReadyOcrModelChoices();
   if (!choices.length) {
-    return toast("尚未配置任何可用的识别模型，请先前往左侧「模型服务设置」配置 API Key 或本地服务。", "error");
+    return toast("暂无已测通保存的识别模型，请先前往左侧「平台设置 → 模型服务」测试连接或勾选保存模型。", "error");
   }
   const curPid = (state.settings && state.settings.ocr_provider_id) || "";
   const curMid = (state.settings && state.settings.ocr_model_id) || "";
