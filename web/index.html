@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>史师傅厨房 · AI 史料研读工作台</title>
   <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
-  <link rel="stylesheet" href="/styles.css?v=3.8.0" />
+  <link rel="stylesheet" href="/styles.css?v=3.9.0" />
   <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
 </head>
 <body>
@@ -226,16 +226,18 @@
           </div>
 
           <div class="tool-group">
-            <button class="btn btn-ai-primary btn-sm" id="btnOcrAndTranslate"><svg class="ui-ic ui-ic-sm"><use href="#ic-sparkle"/></svg>一键识别并对照翻译</button>
-            <button class="btn btn-soft btn-sm" id="btnTranslateOnly"><svg class="ui-ic ui-ic-sm"><use href="#ic-globe"/></svg>精译 / 重译</button>
-            <div class="more-ai-wrap">
-              <button class="btn btn-ghost btn-sm" id="btnMoreAi" title="更多进阶 AI 校勘与实体提取工具">更多 AI <svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-down"/></svg></button>
-              <div class="more-ai-menu hidden" id="moreAiMenu">
+            <div class="ocr-split-wrap" id="ocrSplitWrap">
+              <div class="ocr-split-btn">
+                <button class="btn btn-ai-primary btn-sm ocr-split-main" id="btnOcrAndTranslate" title="一键识别并对照翻译当前页"><svg class="ui-ic ui-ic-sm"><use href="#ic-sparkle"/></svg>一键识别并翻译</button>
+                <button class="btn btn-ai-primary btn-sm ocr-split-caret" id="btnOcrSplitMenu" title="展开更多识别与异文互校选项" aria-label="更多识别选项"><svg class="ui-ic ui-ic-xs"><use href="#ic-chevron-down"/></svg></button>
+              </div>
+              <div class="more-ai-menu hidden" id="ocrActionMenu">
                 <button class="ctx-menu-item" id="btnOcrOnly"><svg class="ui-ic ui-ic-sm"><use href="#ic-eye"/></svg>仅识别原文（不翻译）</button>
                 <button class="ctx-menu-item" id="btnProofreadOcr"><svg class="ui-ic ui-ic-sm"><use href="#ic-search"/></svg>视觉二次精校（复核模糊字迹）</button>
-                <button class="ctx-menu-item" id="btnExtractEntities"><svg class="ui-ic ui-ic-sm"><use href="#ic-tag"/></svg>提取历史实体（人物/地点/机构）</button>
+                <button class="ctx-menu-item" id="btnReocrCompare"><svg class="ui-ic ui-ic-sm"><use href="#ic-sync"/></svg>换模型重识并互校…</button>
               </div>
             </div>
+            <button class="btn btn-soft btn-sm" id="btnTranslateOnly"><svg class="ui-ic ui-ic-sm"><use href="#ic-globe"/></svg>精译 / 重译</button>
             <button class="btn btn-ghost btn-sm" id="btnToggleQa"><svg class="ui-ic ui-ic-sm"><use href="#ic-chat"/></svg>研读助手</button>
             <button class="btn btn-ghost btn-sm" id="btnFocusMode" title="切换专注阅读模式（收起左侧栏，按 Esc 退出）"><svg class="ui-ic ui-ic-sm"><use href="#ic-focus"/></svg>专注</button>
           </div>
@@ -416,6 +418,7 @@
             </div>
             <div class="qa-messages" id="qaMessages"></div>
             <div class="qa-quick-prompts">
+              <button class="chip-btn chip-btn-action" id="btnExtractEntities" title="提取本文献中的历史人物、地点、纪年、机构与专名术语"><svg class="ui-ic ui-ic-xs"><use href="#ic-tag"/></svg>提取历史实体</button>
               <button class="chip-btn" data-q="请梳理这段史料的核心历史背景与关键人物关系。">背景梳理</button>
               <button class="chip-btn" data-q="请核查文中的纪年、度量衡或地名，并换算为现代标准表述。">纪年地名考证</button>
               <button class="chip-btn" data-q="请检查当前译文的流畅度与专有名词，给出更地道的学术润色建议。">译文润色建议</button>
@@ -979,10 +982,76 @@
   </div>
 
   <div class="sel-float-bar hidden" id="selectionFloatBar">
-    <button class="sel-float-btn primary" id="btnSelCite"><svg class="ui-ic ui-ic-xs"><use href="#ic-quote"/></svg>引用此处</button>
+    <button class="sel-float-btn primary" id="btnSelCite"><svg class="ui-ic ui-ic-xs"><use href="#ic-quote"/></svg>引用</button>
     <button class="sel-float-btn" id="btnSelAskQa"><svg class="ui-ic ui-ic-xs"><use href="#ic-chat"/></svg>问助手</button>
     <button class="sel-float-btn" id="btnSelToNote"><svg class="ui-ic ui-ic-xs"><use href="#ic-pin"/></svg>摘入笔记</button>
     <button class="sel-float-btn" id="btnSelToGlossary"><svg class="ui-ic ui-ic-xs"><use href="#ic-bookmark"/></svg>存为术语</button>
+    <span class="sel-float-sep"></span>
+    <button class="sel-float-btn sel-fmt-btn" id="btnSelBold" title="加粗选中文字（导出 Markdown 保留 **文字**）"><strong>B</strong></button>
+    <button class="sel-float-btn sel-fmt-btn" id="btnSelColorToggle" title="高亮底色或文字变色">高亮/变色 ▾</button>
+    <button class="sel-float-btn sel-fmt-btn" id="btnSelComment" title="添加 Word 式批注（导出 Obsidian 为 ==文字== %%批注%%）"><svg class="ui-ic ui-ic-xs"><use href="#ic-edit"/></svg>批注</button>
+    <button class="sel-float-btn sel-fmt-btn hidden" id="btnSelClearStyle" title="清除该处加粗、高亮、变色与批注">清除</button>
+  </div>
+
+  <div class="sel-color-popover hidden" id="selColorPopover">
+    <div class="sel-color-row">
+      <span class="sel-color-label">高亮底色</span>
+      <div class="sel-swatch-group">
+        <button type="button" class="sel-swatch hl-yellow" data-hl="yellow" title="暖黄高亮"></button>
+        <button type="button" class="sel-swatch hl-green" data-hl="green" title="豆绿高亮"></button>
+        <button type="button" class="sel-swatch hl-blue" data-hl="blue" title="浅蓝高亮"></button>
+        <button type="button" class="sel-swatch hl-pink" data-hl="pink" title="淡粉高亮"></button>
+        <button type="button" class="sel-swatch sel-swatch-none" data-hl="" title="取消高亮">无</button>
+      </div>
+    </div>
+    <div class="sel-color-row">
+      <span class="sel-color-label">文字变色</span>
+      <div class="sel-swatch-group">
+        <button type="button" class="sel-swatch tc-red" data-tc="#c0392b" title="朱红文字">A</button>
+        <button type="button" class="sel-swatch tc-blue" data-tc="#1d5bbf" title="靛蓝文字">A</button>
+        <button type="button" class="sel-swatch tc-green" data-tc="#1e7e4f" title="松绿文字">A</button>
+        <button type="button" class="sel-swatch tc-purple" data-tc="#7d3c98" title="绛紫文字">A</button>
+        <button type="button" class="sel-swatch sel-swatch-none" data-tc="" title="恢复默认文字色">无</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="ann-hover-bubble hidden" id="annHoverBubble"></div>
+
+  <div class="ann-comment-popover hidden" id="annCommentPopover">
+    <div class="ann-comment-head">
+      <span class="ann-comment-title">批注</span>
+      <button type="button" class="icon-btn" id="btnCloseAnnComment" style="width:22px;height:22px;font-size:11px;">✕</button>
+    </div>
+    <div class="ann-comment-quote" id="annCommentQuote"></div>
+    <textarea id="annCommentInput" rows="3" placeholder="输入对该词句的考证、疑点或校勘批注（Ctrl/Cmd + Enter 保存）..."></textarea>
+    <div class="ann-comment-actions">
+      <button type="button" class="btn btn-danger-ghost btn-xs hidden" id="btnDeleteAnnComment">删除批注</button>
+      <div class="btn-row" style="margin-left:auto;gap:6px;">
+        <button type="button" class="btn btn-ghost btn-xs" id="btnCancelAnnComment">取消</button>
+        <button type="button" class="btn btn-primary btn-xs" id="btnSaveAnnComment">保存批注</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v3.9.0: Re-OCR with Another Model & Variant Proofreading Modal -->
+  <div class="modal-backdrop hidden" id="reocrModelModal">
+    <div class="modal-box" style="width:460px;">
+      <div class="modal-header">
+        <h3 class="inline-ic-title"><svg class="ui-ic ui-ic-sm"><use href="#ic-sync"/></svg>换模型重识并异文互校</h3>
+        <button class="icon-btn" id="btnCloseReocrModal">✕</button>
+      </div>
+      <p class="hint-text" style="margin-bottom:10px;">临时选用另一个已配置模型重新识别当前页原文（不覆盖已有译文，保留已有坐标骨架），自动留存上一版底稿并点亮「异文核校」。</p>
+      <div class="form-field">
+        <label>选择本次重识所用的模型服务</label>
+        <select id="reocrModelSelect"></select>
+      </div>
+      <div class="hint-text" id="reocrCurrentEngineHint" style="margin-top:-4px;margin-bottom:10px;"></div>
+      <div class="btn-row" style="justify-content:flex-end;margin-top:12px;">
+        <button class="btn btn-ghost" id="btnCancelReocrModal">取消</button>
+        <button class="btn btn-ai-primary" id="btnConfirmReocrModal"><svg class="ui-ic ui-ic-sm"><use href="#ic-sync"/></svg>开始重识并互校</button>
+      </div>
+    </div>
   </div>
 
   <!-- Quick Glossary Modal (v3.4) -->
@@ -1258,6 +1327,6 @@
     </button>
   </div>
 
-  <script src="/app.js?v=3.8.0"></script>
+  <script src="/app.js?v=3.9.0"></script>
 </body>
 </html>

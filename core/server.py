@@ -20,7 +20,7 @@ from typing import Any, Dict, Optional, Tuple
 from core import citation_formatter, llm_client, obsidian_exporter, storage, updater
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "3.8.0"
+APP_VERSION = "3.9.0"
 RELEASE_DATE = "2026-12-16"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}
@@ -595,6 +595,10 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 md = obsidian_exporter.generate_obsidian_markdown(doc, proj, template=tpl)
                 return self._send_bytes(md.encode("utf-8"), "text/markdown; charset=utf-8", filename=f"{safe}.md")
 
+            if path.startswith("/api/documents/") and path.endswith("/annotations"):
+                doc_id = path.split("/")[3]
+                return self._send_json({"annotations": storage.list_document_annotations(doc_id)})
+
             if path.startswith("/api/documents/"):
                 doc = storage.get_document(path.split("/")[3])
                 return self._send_json({"document": doc}) if doc else self._send_json({"error": "文献不存在"}, 404)
@@ -848,7 +852,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                         return self._send_json({"error": "当前文献没有可识别的图像原件"}, 400)
                     image_b64 = base64.b64encode(Path(doc["file_path"]).read_bytes()).decode("ascii")
 
-                used_model_label = f"{prov['name']} / {mid}"
+                ocr_engine_label = f"{prov['name']} / {mid}"
+                used_model_label = ocr_engine_label
+                include_tr = bool(body.get("include_translation", True))
                 if prov.get("api_type") in ("paddleocr", "mineru"):
                     if prov.get("api_type") == "mineru":
                         result = llm_client.run_mineru_extract(
@@ -858,7 +864,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                             image_mime=image_mime,
                             net_opts=_get_net_opts(provider=prov),
                         )
-                        used_model_label = f"{prov['name']} ({mid or 'vlm'})"
+                        ocr_engine_label = f"{prov['name']} ({mid or 'vlm'})"
+                        used_model_label = ocr_engine_label
                     else:
                         result = llm_client.run_paddleocr_extract(
                             provider=prov,
@@ -867,8 +874,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                             image_mime=image_mime,
                             net_opts=_get_net_opts(provider=prov),
                         )
-                        used_model_label = f"{prov['name']} ({mid or 'PaddleOCR'})"
-                    if bool(body.get("include_translation", True)) and result.get("segments"):
+                        ocr_engine_label = f"{prov['name']} ({mid or 'PaddleOCR'})"
+                        used_model_label = ocr_engine_label
+                    if include_tr and result.get("segments"):
                         tr_prov, tr_mid = _resolve_provider_model("translate", {})
                         if not tr_prov:
                             raise RuntimeError(f"{prov['name']} 已完成文字识别，但尚未配置用于翻译的大模型 API Key，请前往「模型服务设置」配置默认翻译模型。")
@@ -886,7 +894,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                         )
                         result["segments"] = tr_res["segments"]
                         result["summary"] = tr_res.get("summary") or result.get("summary", "")
-                        used_model_label = f"{prov['name']} → {tr_prov['name']} / {tr_mid}"
+                        used_model_label = f"{ocr_engine_label} → {tr_prov['name']} / {tr_mid}"
                 else:
                     result = llm_client.run_ocr_and_optional_translate(
                         provider=prov,
@@ -896,7 +904,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                         doc_type=body.get("doc_type", doc["doc_type"]),
                         source_lang=body.get("source_lang", doc["source_lang"]),
                         target_lang=body.get("target_lang", doc["target_lang"]),
-                        include_translation=bool(body.get("include_translation", True)),
+                        include_translation=include_tr,
                         style=body.get("style", "academic"),
                         project=proj,
                         custom_instruction=body.get("custom_instruction", ""),
@@ -916,11 +924,28 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     if pdf_page is not None:
                         seg["pdf_page"] = pdf_page
                     seg.setdefault("user_note", "")
-                    seg["ocr_engine"] = used_model_label
+                    seg["ocr_engine"] = ocr_engine_label
+
+                def _merge_prev_ocr_meta(target_seg: Dict[str, Any], prev_seg: Dict[str, Any]) -> None:
+                    if prev_seg.get("user_note") and not target_seg.get("user_note"):
+                        target_seg["user_note"] = prev_seg["user_note"]
+                    if not include_tr and not (target_seg.get("translation") or "").strip() and (prev_seg.get("translation") or "").strip():
+                        target_seg["translation"] = prev_seg["translation"]
+                    # Preserve coordinate skeleton (bbox) from MinerU/PaddleOCR when re-OCRing with coordinate-less Vision LLM
+                    if not target_seg.get("ocr_blocks") and prev_seg.get("ocr_blocks"):
+                        target_seg["ocr_blocks"] = prev_seg["ocr_blocks"]
+                    prev_orig_txt = (prev_seg.get("original") or "").strip()
+                    new_orig_txt = (target_seg.get("original") or "").strip()
+                    if prev_orig_txt and new_orig_txt and prev_orig_txt != new_orig_txt:
+                        target_seg["alt_ocr_text"] = prev_orig_txt
+                        target_seg["alt_ocr_engine"] = prev_seg.get("ocr_engine") or "上一版识别"
+                    elif prev_seg.get("alt_ocr_text"):
+                        target_seg["alt_ocr_text"] = prev_seg["alt_ocr_text"]
+                        target_seg["alt_ocr_engine"] = prev_seg.get("alt_ocr_engine") or ""
+
                 active_index = 0
                 if bool(body.get("append", False)) and doc.get("segments"):
                     existing_segs = list(doc["segments"])
-                    # If re-OCRing the exact same page (same source_ref or pdf_page), replace in place & keep user_note
                     same_idx = [
                         i for i, s in enumerate(existing_segs)
                         if (pdf_page is not None and s.get("pdf_page") == pdf_page) or (src_ref and s.get("source_ref") == src_ref)
@@ -928,20 +953,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     if same_idx:
                         pos = same_idx[0]
                         prev_seg = existing_segs[pos]
-                        prev_user_note = prev_seg.get("user_note", "")
                         if new_segs:
-                            if prev_user_note:
-                                new_segs[0]["user_note"] = prev_user_note
-                            if not new_segs[0].get("ocr_blocks") and prev_seg.get("ocr_blocks"):
-                                new_segs[0]["ocr_blocks"] = prev_seg["ocr_blocks"]
-                            prev_orig_txt = (prev_seg.get("original") or "").strip()
-                            new_orig_txt = (new_segs[0].get("original") or "").strip()
-                            if prev_orig_txt and new_orig_txt and prev_orig_txt != new_orig_txt:
-                                new_segs[0]["alt_ocr_text"] = prev_orig_txt
-                                new_segs[0]["alt_ocr_engine"] = prev_seg.get("ocr_engine") or "上一版识别"
-                            elif prev_seg.get("alt_ocr_text"):
-                                new_segs[0]["alt_ocr_text"] = prev_seg["alt_ocr_text"]
-                                new_segs[0]["alt_ocr_engine"] = prev_seg.get("alt_ocr_engine") or ""
+                            _merge_prev_ocr_meta(new_segs[0], prev_seg)
                         existing_segs = [s for i, s in enumerate(existing_segs) if i not in same_idx]
                         for j, seg in enumerate(new_segs):
                             existing_segs.insert(pos + j, seg)
@@ -953,21 +966,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     for idx, seg in enumerate(final_segs):
                         seg["id"] = f"page_{idx + 1}"
                 else:
-                    # Preserve existing page-1 user_note, ocr_blocks, and archive previous OCR into alt_ocr_text
                     if doc.get("segments") and new_segs:
-                        prev_s0 = doc["segments"][0]
-                        if prev_s0.get("user_note"):
-                            new_segs[0]["user_note"] = prev_s0["user_note"]
-                        if not new_segs[0].get("ocr_blocks") and prev_s0.get("ocr_blocks"):
-                            new_segs[0]["ocr_blocks"] = prev_s0["ocr_blocks"]
-                        p0_orig = (prev_s0.get("original") or "").strip()
-                        n0_orig = (new_segs[0].get("original") or "").strip()
-                        if p0_orig and n0_orig and p0_orig != n0_orig:
-                            new_segs[0]["alt_ocr_text"] = p0_orig
-                            new_segs[0]["alt_ocr_engine"] = prev_s0.get("ocr_engine") or "上一版识别"
-                        elif prev_s0.get("alt_ocr_text"):
-                            new_segs[0]["alt_ocr_text"] = prev_s0["alt_ocr_text"]
-                            new_segs[0]["alt_ocr_engine"] = prev_s0.get("alt_ocr_engine") or ""
+                        _merge_prev_ocr_meta(new_segs[0], doc["segments"][0])
                     final_segs = new_segs
                     active_index = 0
 
@@ -1000,17 +1000,50 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     if not doc.get("file_path") or not os.path.exists(doc["file_path"]):
                         return self._send_json({"error": "缺少原件图像，无法执行视觉精校"}, 400)
                     image_b64 = base64.b64encode(Path(doc["file_path"]).read_bytes()).decode("ascii")
-                segments = body.get("segments") or doc.get("segments") or []
+                segments = list(body.get("segments") or doc.get("segments") or [])
                 if not segments:
                     return self._send_json({"error": "尚无初稿原文可供精校"}, 400)
+                proof_engine_label = f"{prov['name']} / {mid}（视觉精校）"
 
-                res = llm_client.run_ocr_proofread(
-                    provider=prov, model_id=mid, image_b64=image_b64, image_mime=image_mime,
-                    segments=segments, source_lang=body.get("source_lang", doc["source_lang"]),
-                    project=proj, net_opts=_get_net_opts(provider=prov),
-                )
-                updated = storage.update_document(doc["id"], {"segments": res["segments"]})
-                return self._send_json({"document": updated})
+                def _apply_proofread_diff(prev_seg: Dict[str, Any], new_seg: Dict[str, Any]) -> Dict[str, Any]:
+                    merged_seg = dict(prev_seg)
+                    merged_seg.update(new_seg)
+                    # Preserve coordinate skeleton (bbox) from previous OCR (e.g. MinerU / PaddleOCR)
+                    if not merged_seg.get("ocr_blocks") and prev_seg.get("ocr_blocks"):
+                        merged_seg["ocr_blocks"] = prev_seg["ocr_blocks"]
+                    prev_orig = (prev_seg.get("original") or "").strip()
+                    new_orig = (merged_seg.get("original") or "").strip()
+                    if prev_orig and new_orig and prev_orig != new_orig:
+                        merged_seg["alt_ocr_text"] = prev_orig
+                        merged_seg["alt_ocr_engine"] = prev_seg.get("ocr_engine") or "上一版识别"
+                        merged_seg["ocr_engine"] = proof_engine_label
+                    return merged_seg
+
+                seg_index = body.get("segment_index")
+                if seg_index is not None:
+                    idx = int(seg_index)
+                    if idx < 0 or idx >= len(segments):
+                        return self._send_json({"error": "页码索引无效"}, 400)
+                    res = llm_client.run_ocr_proofread(
+                        provider=prov, model_id=mid, image_b64=image_b64, image_mime=image_mime,
+                        segments=[segments[idx]], source_lang=body.get("source_lang", doc["source_lang"]),
+                        project=proj, net_opts=_get_net_opts(provider=prov),
+                    )
+                    if res.get("segments"):
+                        segments[idx] = _apply_proofread_diff(segments[idx], res["segments"][0])
+                    final_segs = segments
+                else:
+                    res = llm_client.run_ocr_proofread(
+                        provider=prov, model_id=mid, image_b64=image_b64, image_mime=image_mime,
+                        segments=segments, source_lang=body.get("source_lang", doc["source_lang"]),
+                        project=proj, net_opts=_get_net_opts(provider=prov),
+                    )
+                    final_segs = [
+                        _apply_proofread_diff(segments[i], ns) if i < len(segments) else ns
+                        for i, ns in enumerate(res.get("segments") or [])
+                    ]
+                updated = storage.update_document(doc["id"], {"segments": final_segs})
+                return self._send_json({"document": updated, "used_model": proof_engine_label})
 
             if path == "/api/ai/translate":
                 doc = storage.get_document(body["document_id"])
@@ -1227,6 +1260,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                         page_ranges=page_ranges, start_page=start_page, timeout=900,
                         net_opts=_get_net_opts(provider=prov), progress_cb=_report_progress,
                     )
+                    p_eng_label = f"{prov['name']} ({mid or 'PaddleOCR'})"
+                    for pg_item in pages:
+                        pg_item.setdefault("ocr_engine", p_eng_label)
                 if not pages:
                     return self._send_json({"error": "当前批次清洗未提取到有效文本内容"}, 400)
                 _report_progress("done", 100, f"已提取 {len(pages)} 页，正在写入本地数据库...")
@@ -1236,6 +1272,16 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     if head_txt:
                         _spawn_auto_bib(doc["id"], head_txt)
                 return self._send_json({"document": updated, "page_count": len(pages), "page_ranges": page_ranges, "used_model": f"{prov['name']} / {mid}"})
+
+            if path.startswith("/api/documents/") and path.endswith("/annotations"):
+                doc_id = path.split("/")[3]
+                if not storage.get_document(doc_id):
+                    return self._send_json({"error": "文献不存在"}, 404)
+                ann = storage.upsert_text_annotation(doc_id, body)
+                return self._send_json({
+                    "annotation": ann,
+                    "annotations": storage.list_document_annotations(doc_id),
+                })
 
             if path.startswith("/api/documents/") and path.endswith("/import-pages"):
                 doc_id = path.split("/")[3]
@@ -1506,6 +1552,15 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/projects/"):
                 proj = storage.update_project(path.split("/")[3], body)
                 return self._send_json({"project": proj}) if proj else self._send_json({"error": "项目不存在"}, 404)
+            if path.startswith("/api/annotations/"):
+                ann_id = path.split("/")[3]
+                ann, doc_id = storage.update_text_annotation(ann_id, body)
+                if doc_id is None:
+                    return self._send_json({"error": "标注不存在"}, 404)
+                return self._send_json({
+                    "annotation": ann,
+                    "annotations": storage.list_document_annotations(doc_id),
+                })
             if path.startswith("/api/documents/"):
                 doc = storage.update_document(path.split("/")[3], body)
                 return self._send_json({"document": doc}) if doc else self._send_json({"error": "文献不存在"}, 404)
@@ -1522,6 +1577,13 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": storage.delete_provider(path.split("/")[3])})
             if path.startswith("/api/projects/"):
                 return self._send_json({"ok": storage.delete_project(path.split("/")[3])})
+            if path.startswith("/api/annotations/"):
+                ann_id = path.split("/")[3]
+                ok, doc_id = storage.delete_text_annotation(ann_id)
+                return self._send_json({
+                    "ok": ok,
+                    "annotations": storage.list_document_annotations(doc_id) if doc_id else [],
+                })
             if path.startswith("/api/documents/"):
                 keep_notes = qs.get("keep_notes", ["0"])[0].lower() in ("1", "true", "yes")
                 return self._send_json({"ok": storage.delete_document(path.split("/")[3], keep_notes=keep_notes), "keep_notes": keep_notes})

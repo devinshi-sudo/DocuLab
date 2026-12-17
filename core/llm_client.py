@@ -2264,15 +2264,13 @@ def run_ocr_proofread(
     for idx, s in enumerate(segments):
         sid = str(s.get("id", f"seg_{idx+1}"))
         fix = by_id.get(sid) or (parsed.get("segments", [])[idx] if idx < len(parsed.get("segments", [])) else {})
-        merged.append(
-            {
-                "id": sid,
-                "original": str(fix.get("original", s.get("original", ""))).strip(),
-                "translation": s.get("translation", ""),
-                "note": str(fix.get("note", s.get("note", ""))).strip(),
-                "confidence": fix.get("confidence", s.get("confidence", "high")),
-            }
-        )
+        item = dict(s)
+        item["id"] = sid
+        item["original"] = str(fix.get("original", s.get("original", ""))).strip()
+        item["translation"] = s.get("translation", "")
+        item["note"] = str(fix.get("note", s.get("note", ""))).strip()
+        item["confidence"] = fix.get("confidence", s.get("confidence", "high"))
+        merged.append(item)
     return {"segments": merged}
 
 

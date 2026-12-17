@@ -13,7 +13,7 @@ import tempfile
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import gzip
 import shutil
@@ -745,6 +745,28 @@ def init_db() -> None:
                 updated_at REAL NOT NULL,
                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS text_annotations (
+                id TEXT PRIMARY KEY,
+                document_id TEXT NOT NULL,
+                segment_id TEXT NOT NULL,
+                field TEXT NOT NULL,
+                start_offset INTEGER NOT NULL,
+                end_offset INTEGER NOT NULL,
+                anchor_text TEXT NOT NULL DEFAULT '',
+                prefix_context TEXT NOT NULL DEFAULT '',
+                suffix_context TEXT NOT NULL DEFAULT '',
+                is_bold INTEGER NOT NULL DEFAULT 0,
+                highlight_color TEXT NOT NULL DEFAULT '',
+                text_color TEXT NOT NULL DEFAULT '',
+                comment TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_text_annotations_doc
+                ON text_annotations(document_id, segment_id, field);
             """
         )
 
@@ -1186,6 +1208,194 @@ def _row_to_doc(r: sqlite3.Row) -> Dict[str, Any]:
     return item
 
 
+def _row_to_annotation(r: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(r)
+    d["is_bold"] = bool(d.get("is_bold"))
+    d["start_offset"] = int(d.get("start_offset") or 0)
+    d["end_offset"] = int(d.get("end_offset") or 0)
+    d["highlight_color"] = str(d.get("highlight_color") or "")
+    d["text_color"] = str(d.get("text_color") or "")
+    d["comment"] = str(d.get("comment") or "")
+    d["anchor_text"] = str(d.get("anchor_text") or "")
+    d["prefix_context"] = str(d.get("prefix_context") or "")
+    d["suffix_context"] = str(d.get("suffix_context") or "")
+    return d
+
+
+def _load_annotations_map(conn: sqlite3.Connection, doc_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+    if not doc_ids:
+        return {}
+    placeholders = ",".join("?" for _ in doc_ids)
+    rows = conn.execute(
+        f"SELECT * FROM text_annotations WHERE document_id IN ({placeholders}) ORDER BY start_offset ASC, created_at ASC",
+        tuple(doc_ids),
+    ).fetchall()
+    out: Dict[str, List[Dict[str, Any]]] = {did: [] for did in doc_ids}
+    for r in rows:
+        item = _row_to_annotation(r)
+        out.setdefault(item["document_id"], []).append(item)
+    return out
+
+
+def list_document_annotations(doc_id: str) -> List[Dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM text_annotations WHERE document_id = ? ORDER BY start_offset ASC, created_at ASC",
+            (doc_id,),
+        ).fetchall()
+        return [_row_to_annotation(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def upsert_text_annotation(doc_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Create or merge a text annotation on the independent annotation layer without mutating raw text."""
+    field = str(data.get("field") or "original").strip()
+    if field not in ("original", "translation"):
+        field = "original"
+    seg_id = str(data.get("segment_id") or "page_1").strip() or "page_1"
+    start_off = max(0, int(data.get("start_offset") or 0))
+    end_off = max(start_off, int(data.get("end_offset") or start_off))
+    if end_off <= start_off:
+        return None
+    anchor_text = str(data.get("anchor_text") or "")
+    prefix_ctx = str(data.get("prefix_context") or "")[:32]
+    suffix_ctx = str(data.get("suffix_context") or "")[:32]
+
+    now = time.time()
+    conn = get_conn()
+    try:
+        existing_row = None
+        ann_id = str(data.get("id") or "").strip()
+        if ann_id:
+            existing_row = conn.execute(
+                "SELECT * FROM text_annotations WHERE id = ? AND document_id = ?",
+                (ann_id, doc_id),
+            ).fetchone()
+        if existing_row is None:
+            existing_row = conn.execute(
+                """
+                SELECT * FROM text_annotations
+                WHERE document_id = ? AND segment_id = ? AND field = ?
+                  AND start_offset = ? AND end_offset = ?
+                LIMIT 1
+                """,
+                (doc_id, seg_id, field, start_off, end_off),
+            ).fetchone()
+
+        if existing_row is not None:
+            cur = _row_to_annotation(existing_row)
+            is_bold = bool(data["is_bold"]) if "is_bold" in data else cur["is_bold"]
+            hl_color = str(data["highlight_color"]).strip() if "highlight_color" in data else cur["highlight_color"]
+            txt_color = str(data["text_color"]).strip() if "text_color" in data else cur["text_color"]
+            comment = str(data["comment"]).strip() if "comment" in data else cur["comment"]
+            if not is_bold and not hl_color and not txt_color and not comment:
+                conn.execute("DELETE FROM text_annotations WHERE id = ?", (cur["id"],))
+                conn.commit()
+                return None
+            conn.execute(
+                """
+                UPDATE text_annotations
+                SET start_offset=?, end_offset=?, anchor_text=?, prefix_context=?, suffix_context=?,
+                    is_bold=?, highlight_color=?, text_color=?, comment=?, updated_at=?
+                WHERE id=?
+                """,
+                (
+                    start_off,
+                    end_off,
+                    anchor_text or cur["anchor_text"],
+                    prefix_ctx or cur["prefix_context"],
+                    suffix_ctx or cur["suffix_context"],
+                    1 if is_bold else 0,
+                    hl_color,
+                    txt_color,
+                    comment,
+                    now,
+                    cur["id"],
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM text_annotations WHERE id = ?", (cur["id"],)).fetchone()
+            return _row_to_annotation(row) if row else None
+
+        is_bold = bool(data.get("is_bold", False))
+        hl_color = str(data.get("highlight_color") or "").strip()
+        txt_color = str(data.get("text_color") or "").strip()
+        comment = str(data.get("comment") or "").strip()
+        if not is_bold and not hl_color and not txt_color and not comment:
+            return None
+
+        new_id = f"ann_{uuid.uuid4().hex[:12]}"
+        conn.execute(
+            """
+            INSERT INTO text_annotations (
+                id, document_id, segment_id, field, start_offset, end_offset,
+                anchor_text, prefix_context, suffix_context,
+                is_bold, highlight_color, text_color, comment, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_id, doc_id, seg_id, field, start_off, end_off,
+                anchor_text, prefix_ctx, suffix_ctx,
+                1 if is_bold else 0, hl_color, txt_color, comment, now, now,
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM text_annotations WHERE id = ?", (new_id,)).fetchone()
+        return _row_to_annotation(row) if row else None
+    finally:
+        conn.close()
+
+
+def update_text_annotation(ann_id: str, data: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Update an existing annotation by id. Returns (updated_annotation_or_None, document_id_or_None)."""
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT * FROM text_annotations WHERE id = ?", (ann_id,)).fetchone()
+        if not r:
+            return None, None
+        cur = _row_to_annotation(r)
+        doc_id = cur["document_id"]
+        is_bold = bool(data["is_bold"]) if "is_bold" in data else cur["is_bold"]
+        hl_color = str(data["highlight_color"]).strip() if "highlight_color" in data else cur["highlight_color"]
+        txt_color = str(data["text_color"]).strip() if "text_color" in data else cur["text_color"]
+        comment = str(data["comment"]).strip() if "comment" in data else cur["comment"]
+        start_off = int(data["start_offset"]) if "start_offset" in data else cur["start_offset"]
+        end_off = int(data["end_offset"]) if "end_offset" in data else cur["end_offset"]
+        if not is_bold and not hl_color and not txt_color and not comment:
+            conn.execute("DELETE FROM text_annotations WHERE id = ?", (ann_id,))
+            conn.commit()
+            return None, doc_id
+        conn.execute(
+            """
+            UPDATE text_annotations
+            SET start_offset=?, end_offset=?, is_bold=?, highlight_color=?, text_color=?, comment=?, updated_at=?
+            WHERE id=?
+            """,
+            (start_off, end_off, 1 if is_bold else 0, hl_color, txt_color, comment, time.time(), ann_id),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM text_annotations WHERE id = ?", (ann_id,)).fetchone()
+        return (_row_to_annotation(row) if row else None), doc_id
+    finally:
+        conn.close()
+
+
+def delete_text_annotation(ann_id: str) -> Tuple[bool, Optional[str]]:
+    conn = get_conn()
+    try:
+        r = conn.execute("SELECT document_id FROM text_annotations WHERE id = ?", (ann_id,)).fetchone()
+        if not r:
+            return False, None
+        doc_id = r["document_id"]
+        cur = conn.execute("DELETE FROM text_annotations WHERE id = ?", (ann_id,))
+        conn.commit()
+        return cur.rowcount > 0, doc_id
+    finally:
+        conn.close()
+
+
 def list_documents(project_id: Optional[str] = None) -> List[Dict[str, Any]]:
     conn = get_conn()
     try:
@@ -1193,7 +1403,11 @@ def list_documents(project_id: Optional[str] = None) -> List[Dict[str, Any]]:
             rows = conn.execute("SELECT * FROM documents WHERE project_id = ? ORDER BY created_at ASC, id ASC", (project_id,)).fetchall()
         else:
             rows = conn.execute("SELECT * FROM documents ORDER BY created_at ASC, id ASC").fetchall()
-        return [_row_to_doc(r) for r in rows]
+        docs = [_row_to_doc(r) for r in rows]
+        ann_map = _load_annotations_map(conn, [d["id"] for d in docs])
+        for d in docs:
+            d["annotations"] = ann_map.get(d["id"], [])
+        return docs
     finally:
         conn.close()
 
@@ -1202,7 +1416,11 @@ def get_document(doc_id: str) -> Optional[Dict[str, Any]]:
     conn = get_conn()
     try:
         r = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
-        return _row_to_doc(r) if r else None
+        if not r:
+            return None
+        doc = _row_to_doc(r)
+        doc["annotations"] = _load_annotations_map(conn, [doc_id]).get(doc_id, [])
+        return doc
     finally:
         conn.close()
 

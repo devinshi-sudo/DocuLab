@@ -1261,6 +1261,11 @@ function findEntityOccurrences(rawEntity) {
 
 function scrollTextareaToMatch(ta, start, end) {
   if (!ta) return;
+  if (ta.classList.contains("hidden")) {
+    const col = ta.closest(".seg-col");
+    if (col && typeof setColumnEditMode === "function") setColumnEditMode(col, true);
+    else ta.classList.remove("hidden");
+  }
   ta.focus({ preventScroll: true });
   try { ta.setSelectionRange(start, end); } catch (_) {}
   const before = (ta.value || "").slice(0, start);
@@ -1746,7 +1751,182 @@ function computeOcrDiff(curText, altText) {
   return { items: merged, numDiffs, wordDiffs, totalDiffs: numDiffs + wordDiffs, truncated: a.length > maxN || b.length > maxN };
 }
 
-function renderSegments() {
+// ---------------- v3.9.0: Independent Text Annotation Layer (Bold / Highlight / Color / Word-style Comments) ----------------
+function getActiveSegmentId(seg, idx) {
+  return (seg && seg.id) ? String(seg.id) : `page_${(idx ?? 0) + 1}`;
+}
+
+function getSegmentFieldAnnotations(seg, idx, field) {
+  const anns = (state.currentDoc && Array.isArray(state.currentDoc.annotations)) ? state.currentDoc.annotations : [];
+  const segId = getActiveSegmentId(seg, idx);
+  return anns.filter((a) => a && String(a.segment_id || "") === segId && String(a.field || "") === field);
+}
+
+function resolveAnnotationSpanJs(text, ann) {
+  if (!text || !ann) return null;
+  const n = text.length;
+  const s = Math.max(0, Math.min(n, Number(ann.start_offset) || 0));
+  const e = Math.max(s, Math.min(n, Number(ann.end_offset) || s));
+  const anchor = String(ann.anchor_text || "");
+  if (e > s && (!anchor || text.slice(s, e) === anchor)) return [s, e];
+  if (!anchor) return e > s ? [s, e] : null;
+  const prefix = String(ann.prefix_context || "");
+  const suffix = String(ann.suffix_context || "");
+  if (prefix || suffix) {
+    const combo = prefix + anchor + suffix;
+    const pos = text.indexOf(combo);
+    if (pos >= 0) {
+      const ns = pos + prefix.length;
+      return [ns, ns + anchor.length];
+    }
+  }
+  let best = null;
+  let bestDist = Infinity;
+  let pos = text.indexOf(anchor, 0);
+  while (pos >= 0) {
+    const d = Math.abs(pos - s);
+    if (d < bestDist) {
+      bestDist = d;
+      best = [pos, pos + anchor.length];
+    }
+    pos = text.indexOf(anchor, pos + 1);
+  }
+  return best;
+}
+
+function renderAnnotatedTextHtml(text, anns) {
+  const raw = String(text || "");
+  if (!raw) return "";
+  const resolved = [];
+  for (const ann of (anns || [])) {
+    const hasAny = Boolean(ann.is_bold || (ann.highlight_color || "").trim() || (ann.text_color || "").trim() || (ann.comment || "").trim());
+    if (!hasAny) continue;
+    const span = resolveAnnotationSpanJs(raw, ann);
+    if (span && span[1] > span[0]) resolved.push({ s: span[0], e: span[1], ann });
+  }
+  if (!resolved.length) return escapeHtml(raw);
+
+  const ptSet = new Set([0, raw.length]);
+  for (const r of resolved) {
+    ptSet.add(r.s);
+    ptSet.add(r.e);
+  }
+  const points = Array.from(ptSet).sort((a, b) => a - b);
+  const parts = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const ps = points[i];
+    const pe = points[i + 1];
+    if (pe <= ps) continue;
+    const chunk = escapeHtml(raw.slice(ps, pe));
+    const active = resolved.filter((r) => r.s <= ps && r.e >= pe).map((r) => r.ann);
+    if (!active.length) {
+      parts.push(chunk);
+      continue;
+    }
+    const cls = ["ann-span"];
+    if (active.some((a) => Boolean(a.is_bold))) cls.push("ann-bold");
+    let hl = "";
+    let tc = "";
+    let commentAnn = null;
+    for (const a of active) {
+      if ((a.highlight_color || "").trim()) hl = a.highlight_color.trim();
+      if ((a.text_color || "").trim()) tc = a.text_color.trim();
+      if ((a.comment || "").trim()) commentAnn = a;
+    }
+    if (hl) cls.push(`ann-hl-${hl}`);
+    if (commentAnn) cls.push("ann-has-comment");
+    const safeTc = tc ? tc.replace(/[^#a-zA-Z0-9(),.%\s-]/g, "").trim() : "";
+    const styleAttr = safeTc ? ` style="color:${escapeHtml(safeTc)}"` : "";
+    const idsAttr = escapeHtml(active.map((a) => a.id).join(","));
+    const commentAttr = commentAnn
+      ? ` data-comment-ann-id="${escapeHtml(commentAnn.id)}" data-comment="${escapeHtml(commentAnn.comment)}"`
+      : "";
+    parts.push(`<span class="${cls.join(" ")}" data-ann-ids="${idsAttr}"${commentAttr}${styleAttr}>${chunk}</span>`);
+  }
+  return parts.join("");
+}
+
+function getSelectionOffsetsInRichView(richEl) {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  const range = sel.getRangeAt(0);
+  if (!richEl.contains(range.startContainer) || !richEl.contains(range.endContainer)) return null;
+  let start = -1;
+  let end = -1;
+  let offset = 0;
+  const walker = document.createTreeWalker(richEl, NodeFilter.SHOW_TEXT, null);
+  let node = walker.nextNode();
+  while (node) {
+    const len = node.nodeValue ? node.nodeValue.length : 0;
+    if (node === range.startContainer) start = offset + range.startOffset;
+    if (node === range.endContainer) end = offset + range.endOffset;
+    offset += len;
+    node = walker.nextNode();
+  }
+  if (start < 0 || end < 0) return null;
+  if (start > end) [start, end] = [end, start];
+  return { start, end };
+}
+
+function setColumnEditMode(colEl, editing) {
+  if (!colEl) return;
+  const richEl = colEl.querySelector(".seg-rich-view");
+  const taEl = colEl.querySelector(".seg-textarea");
+  const toggleBtn = colEl.querySelector(".seg-edit-toggle-btn");
+  if (!richEl || !taEl) return;
+  if (editing) {
+    richEl.classList.add("hidden");
+    taEl.classList.remove("hidden");
+    if (toggleBtn) {
+      toggleBtn.textContent = "✓ 完成编辑";
+      toggleBtn.classList.add("is-editing");
+    }
+    taEl.focus();
+  } else {
+    syncActiveSegmentToState();
+    const field = colEl.classList.contains("seg-col-orig") ? "original" : "translation";
+    const segs = (state.currentDoc && state.currentDoc.segments) || [];
+    const seg = segs[state.activeSegIndex];
+    const txt = taEl.value || "";
+    if (!txt.trim()) {
+      // Keep textarea visible when empty so user can type immediately
+      richEl.classList.add("hidden");
+      taEl.classList.remove("hidden");
+      if (toggleBtn) {
+        toggleBtn.textContent = "✓ 完成编辑";
+        toggleBtn.classList.add("is-editing");
+      }
+      return;
+    }
+    const anns = seg ? getSegmentFieldAnnotations(seg, state.activeSegIndex, field) : [];
+    richEl.innerHTML = renderAnnotatedTextHtml(txt, anns);
+    taEl.classList.add("hidden");
+    richEl.classList.remove("hidden");
+    if (toggleBtn) {
+      toggleBtn.textContent = "✎ 编辑文本";
+      toggleBtn.classList.remove("is-editing");
+    }
+  }
+}
+
+function refreshActiveRichViews() {
+  const segs = (state.currentDoc && state.currentDoc.segments) || [];
+  const seg = segs[state.activeSegIndex];
+  if (!seg) return;
+  const card = $("#segmentsContainer .segment-card");
+  if (!card) return;
+  for (const field of ["original", "translation"]) {
+    const col = card.querySelector(field === "original" ? ".seg-col-orig" : ".seg-col-trans");
+    if (!col) continue;
+    const richEl = col.querySelector(".seg-rich-view");
+    const taEl = col.querySelector(".seg-textarea");
+    if (!richEl || !taEl) continue;
+    const anns = getSegmentFieldAnnotations(seg, state.activeSegIndex, field);
+    richEl.innerHTML = renderAnnotatedTextHtml(taEl.value || "", anns);
+  }
+}
+
+function renderSegments(opts = {}) {
   const container = $("#segmentsContainer");
   container.className = `segments-container mode-${state.viewMode}`;
   const segs = (state.currentDoc && state.currentDoc.segments) || [];
@@ -1814,7 +1994,7 @@ function renderSegments() {
         <div class="ocr-diff-panel hidden" id="ocrDiffPanel">
           <div class="ocr-diff-head">
             <div class="ocr-diff-stats">
-              <span><strong>双源异文核校</strong>：当前（${escapeHtml(seg.ocr_engine || "当前版本")}） vs 对比底稿（${escapeHtml(seg.alt_ocr_engine || "上一版识别")}）</span>
+              <span><strong>异文核校</strong>：当前（${escapeHtml(seg.ocr_engine || "当前版本")}） vs 对比底稿（${escapeHtml(seg.alt_ocr_engine || "上一版识别")}）</span>
               ${diffInfo.numDiffs ? `<span class="ocr-diff-pill num">数字异文 ${diffInfo.numDiffs} 处</span>` : ""}
               ${diffInfo.wordDiffs ? `<span class="ocr-diff-pill word">字词分歧 ${diffInfo.wordDiffs} 处</span>` : ""}
             </div>
@@ -1826,13 +2006,21 @@ function renderSegments() {
         </div>` : ""}
         <div class="segment-body">
           <div class="seg-col seg-col-orig">
-            <div class="seg-col-label">原文 (Original · 保留原版面相对位置)</div>
-            <textarea class="seg-textarea seg-orig-input" placeholder="整页原文...">${escapeHtml(seg.original || "")}</textarea>
+            <div class="seg-col-head">
+              <div class="seg-col-label">原文 (Original · 保留原版面相对位置)</div>
+              <button type="button" class="seg-edit-toggle-btn${(seg.original || "").trim() ? "" : " is-editing"}" data-field="original" title="切换原文阅读标注模式 / 纯文本编辑模式">${(seg.original || "").trim() ? "✎ 编辑文本" : "✓ 完成编辑"}</button>
+            </div>
+            <div class="seg-rich-view seg-rich-orig${(seg.original || "").trim() ? "" : " hidden"}" data-field="original">${renderAnnotatedTextHtml(seg.original || "", getSegmentFieldAnnotations(seg, idx, "original"))}</div>
+            <textarea class="seg-textarea seg-orig-input${(seg.original || "").trim() ? " hidden" : ""}" placeholder="整页原文...">${escapeHtml(seg.original || "")}</textarea>
           </div>
           <div class="seg-splitter-v" title="左右拖动调整原文与译文宽窄（双击恢复等宽）"></div>
           <div class="seg-col seg-col-trans">
-            <div class="seg-col-label">译文 (Translation · 精准流畅对照)</div>
-            <textarea class="seg-textarea seg-trans-input" placeholder="整页译文...">${escapeHtml(seg.translation || "")}</textarea>
+            <div class="seg-col-head">
+              <div class="seg-col-label">译文 (Translation · 精准流畅对照)</div>
+              <button type="button" class="seg-edit-toggle-btn${(seg.translation || "").trim() ? "" : " is-editing"}" data-field="translation" title="切换译文阅读标注模式 / 纯文本编辑模式">${(seg.translation || "").trim() ? "✎ 编辑文本" : "✓ 完成编辑"}</button>
+            </div>
+            <div class="seg-rich-view seg-rich-trans${(seg.translation || "").trim() ? "" : " hidden"}" data-field="translation">${renderAnnotatedTextHtml(seg.translation || "", getSegmentFieldAnnotations(seg, idx, "translation"))}</div>
+            <textarea class="seg-textarea seg-trans-input${(seg.translation || "").trim() ? " hidden" : ""}" placeholder="整页译文...">${escapeHtml(seg.translation || "")}</textarea>
           </div>
         </div>
       </div>`;
@@ -1844,8 +2032,19 @@ function renderSegments() {
   if ($("#pageNoteBadge")) $("#pageNoteBadge").textContent = `当前联动：${label}`;
   if ($("#userNoteBadge")) $("#userNoteBadge").textContent = `当前联动：${label}`;
 
-  // v3.8.0: Mouse-select on original text -> highlight corresponding location on left scan
+  // v3.9.0: Toggle between annotated reading mode and raw text edit mode
+  container.querySelectorAll(".seg-edit-toggle-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const col = btn.closest(".seg-col");
+      if (!col) return;
+      const isEditing = btn.classList.contains("is-editing");
+      setColumnEditMode(col, !isEditing);
+    });
+  });
+
+  // v3.8.0 + v3.9.0: Mouse-select on original text (both rich view & textarea) -> highlight left scan
   const origTa = container.querySelector(".seg-orig-input");
+  const origRich = container.querySelector(".seg-rich-orig");
   if (origTa) {
     const triggerLocate = () => {
       clearTimeout(_locateTimer);
@@ -1862,6 +2061,21 @@ function renderSegments() {
     };
     origTa.addEventListener("mouseup", triggerLocate);
     origTa.addEventListener("keyup", triggerLocate);
+  }
+  if (origRich) {
+    const triggerRichLocate = () => {
+      clearTimeout(_locateTimer);
+      _locateTimer = setTimeout(() => {
+        const offs = getSelectionOffsetsInRichView(origRich);
+        if (offs && offs.end - offs.start >= 2) {
+          const picked = (seg.original || "").slice(offs.start, offs.end);
+          locateTextOnSource(picked, seg, offs.start, offs.end);
+        } else {
+          clearSourceLocateHighlight();
+        }
+      }, 60);
+    };
+    origRich.addEventListener("mouseup", triggerRichLocate);
   }
 
   // v3.8.0: Dual-engine variant proofreading panel interactions
@@ -1893,6 +2107,10 @@ function renderSegments() {
       });
     }
     if (diffBtn && diffPanel) {
+      if (opts && opts.openDiff) {
+        diffPanel.classList.remove("hidden");
+        diffBtn.classList.add("active");
+      }
       diffBtn.addEventListener("click", () => {
         const opening = diffPanel.classList.contains("hidden");
         diffPanel.classList.toggle("hidden", !opening);
@@ -1901,14 +2119,15 @@ function renderSegments() {
     }
     if (adoptBtn) {
       adoptBtn.addEventListener("click", async () => {
+        const wasOpen = diffPanel && !diffPanel.classList.contains("hidden");
         const oldCur = seg.original || "";
         const oldEng = seg.ocr_engine || "当前版本";
         seg.original = seg.alt_ocr_text || "";
         seg.ocr_engine = seg.alt_ocr_engine || "对比底稿";
         seg.alt_ocr_text = oldCur;
         seg.alt_ocr_engine = oldEng;
-        renderSegments();
-        toast("已切换采用对比底稿（原版本已互换保留，可随时切回）", "success");
+        renderSegments({ openDiff: wasOpen });
+        toast("已一键互换采用对比底稿（原版本与坐标骨架均完整保留，可随时切回）", "success");
         await saveCurrentDocument(true);
       });
     }
@@ -2995,7 +3214,7 @@ function syncCompletedDocInList(updatedDoc) {
   renderDocSelect();
 }
 
-async function triggerOcr(includeTranslation) {
+async function triggerOcr(includeTranslation, opts = {}) {
   if (!state.currentDoc) return toast("请先导入或选择文献", "error");
   const targetDocId = state.currentDoc.id;
   const targetDocTitle = state.currentDoc.title || state.currentDoc.filename || "当前文献";
@@ -3011,36 +3230,50 @@ async function triggerOcr(includeTranslation) {
   const srcRef = isPdfNow
     ? `${state.currentDoc.filename || state.currentDoc.title} · 第 ${pdfPageNow}/${state.viewer.pdfTotal} 页`
     : (state.currentDoc.filename || state.currentDoc.title);
-  const taskLabel = includeTranslation
-    ? `识别并翻译：${targetDocTitle}${isPdfNow ? ` (第${pdfPageNow}页)` : ""}`
-    : `识别原文：${targetDocTitle}${isPdfNow ? ` (第${pdfPageNow}页)` : ""}`;
+  const taskLabel = opts.providerId
+    ? `换模型重识互校：${targetDocTitle}${isPdfNow ? ` (第${pdfPageNow}页)` : ""}`
+    : (includeTranslation
+      ? `识别并翻译：${targetDocTitle}${isPdfNow ? ` (第${pdfPageNow}页)` : ""}`
+      : `识别原文：${targetDocTitle}${isPdfNow ? ` (第${pdfPageNow}页)` : ""}`);
   const taskId = beginAiTask(taskLabel, targetDocId);
   try {
+    const payload = {
+      document_id: targetDocId,
+      image_b64: imgData ? imgData.b64 : null,
+      image_mime: imgData ? imgData.mime : null,
+      doc_type: $("#docTypeSelect").value,
+      source_lang: $("#sourceLangSelect").value,
+      target_lang: $("#targetLangSelect").value,
+      style: $("#transStyleSelect").value,
+      include_translation: includeTranslation,
+      append: isPdfNow,
+      pdf_page: isPdfNow ? pdfPageNow : null,
+      source_ref: srcRef,
+      prev_context: getCrossPagePrevContext(),
+      source_prompt: ($("#docSourcePromptInput")?.value || state.currentDoc?.source_prompt || "").trim(),
+    };
+    if (opts.providerId) payload.provider_id = opts.providerId;
+    if (opts.modelId) payload.model_id = opts.modelId;
     const data = await api("/api/ai/ocr", {
       method: "POST",
-      body: JSON.stringify({
-        document_id: targetDocId,
-        image_b64: imgData ? imgData.b64 : null,
-        image_mime: imgData ? imgData.mime : null,
-        doc_type: $("#docTypeSelect").value,
-        source_lang: $("#sourceLangSelect").value,
-        target_lang: $("#targetLangSelect").value,
-        style: $("#transStyleSelect").value,
-        include_translation: includeTranslation,
-        append: isPdfNow,
-        pdf_page: isPdfNow ? pdfPageNow : null,
-        source_ref: srcRef,
-        prev_context: getCrossPagePrevContext(),
-        source_prompt: ($("#docSourcePromptInput")?.value || state.currentDoc?.source_prompt || "").trim(),
-      }),
+      body: JSON.stringify(payload),
     });
     syncCompletedDocInList(data.document);
     if (String(state.currentDocId) === String(targetDocId)) {
       state.currentDoc = data.document;
       state.activeSegIndex = typeof data.active_index === "number" ? data.active_index : Math.max(0, ((data.document && data.document.segments) || []).length - 1);
       renderCurrentDocument({ preserveViewer: true });
-      toast(`处理完成（模型：${data.used_model || ""}）`, "success");
-      if (typeof scheduleSilentNextPagePrefetch === "function") scheduleSilentNextPagePrefetch(1200);
+      const activeSeg = (state.currentDoc.segments || [])[state.activeSegIndex];
+      const hasDiff = Boolean(activeSeg && (activeSeg.alt_ocr_text || "").trim() && (activeSeg.alt_ocr_text || "").trim() !== (activeSeg.original || "").trim());
+      if (hasDiff && opts.autoOpenDiff) {
+        renderSegments({ openDiff: true });
+        toast(`换模型重识完成（${data.used_model || ""}），已自动展开「异文核校」供比对！`, "success");
+      } else if (hasDiff) {
+        toast(`处理完成（模型：${data.used_model || ""}），检测到与上一版存在异文，可点「异文核校」比对`, "success");
+      } else {
+        toast(`处理完成（模型：${data.used_model || ""}）`, "success");
+      }
+      if (!opts.providerId && typeof scheduleSilentNextPagePrefetch === "function") scheduleSilentNextPagePrefetch(1200);
     } else {
       toast(`《${targetDocTitle}》识别处理完成（已自动保存）`, "success");
     }
@@ -3052,6 +3285,62 @@ async function triggerOcr(includeTranslation) {
   }
 }
 
+function getReadyOcrModelChoices() {
+  const choices = [];
+  for (const p of (state.providers || [])) {
+    if (!p) continue;
+    const isLocalMineru = p.api_type === "mineru" && !(p.base_url || "").toLowerCase().includes("mineru.net");
+    const isLocalPaddle = p.api_type === "paddleocr" && !(p.base_url || "").toLowerCase().includes("aistudio-app.com") && !(p.base_url || "").toLowerCase().includes("/ocr/jobs");
+    const ready = (p.id === "ollama")
+      ? Boolean(p.enabled)
+      : (isLocalMineru || isLocalPaddle)
+        ? Boolean(p.enabled && (p.base_url || "").trim())
+        : Boolean((p.api_key || "").trim());
+    if (!ready) continue;
+    const models = Array.isArray(p.models) ? p.models : [];
+    const visionModels = models.filter((m) => m && m.vision);
+    const list = (p.api_type === "mineru" || p.api_type === "paddleocr")
+      ? (models.length ? models : [{ id: p.api_type === "mineru" ? "auto" : "PaddleOCR-VL-1.6", name: p.name }])
+      : (visionModels.length ? visionModels : models);
+    for (const m of list) {
+      choices.push({
+        providerId: p.id,
+        providerName: p.name,
+        modelId: m.id,
+        label: `${p.name} / ${m.name || m.id}`,
+      });
+    }
+  }
+  return choices;
+}
+
+function openReocrCompareModal() {
+  if (!state.currentDoc) return toast("请先导入或选择文献", "error");
+  const modal = $("#reocrModelModal");
+  const sel = $("#reocrModelSelect");
+  const hint = $("#reocrCurrentEngineHint");
+  if (!modal || !sel) return;
+  const choices = getReadyOcrModelChoices();
+  if (!choices.length) {
+    return toast("尚未配置任何可用的识别模型，请先前往左侧「模型服务设置」配置 API Key 或本地服务。", "error");
+  }
+  const curPid = (state.settings && state.settings.ocr_provider_id) || "";
+  const curMid = (state.settings && state.settings.ocr_model_id) || "";
+  const segs = (state.currentDoc && state.currentDoc.segments) || [];
+  const activeSeg = segs[state.activeSegIndex];
+  const prevEngine = (activeSeg && activeSeg.ocr_engine) ? activeSeg.ocr_engine : (curPid ? `${curPid} / ${curMid}` : "未记录");
+  sel.innerHTML = choices.map((c) => {
+    const isDefault = (c.providerId === curPid && c.modelId === curMid);
+    const val = `${c.providerId}::${c.modelId}`;
+    return `<option value="${escapeHtml(val)}">${escapeHtml(c.label)}${isDefault ? "（当前默认）" : ""}</option>`;
+  }).join("");
+  // Pre-select the first alternative model that differs from current default
+  const altChoice = choices.find((c) => !(c.providerId === curPid && c.modelId === curMid));
+  if (altChoice) sel.value = `${altChoice.providerId}::${altChoice.modelId}`;
+  if (hint) hint.textContent = `本页当前识别来源：${prevEngine}`;
+  modal.classList.remove("hidden");
+}
+
 async function triggerProofreadOcr() {
   if (!state.currentDoc) return toast("请先选择文献", "error");
   const targetDocId = state.currentDoc.id;
@@ -3060,6 +3349,8 @@ async function triggerProofreadOcr() {
   if (!segs.length) return toast("尚无初稿原文，请先执行识别", "error");
   const imgData = await captureOptimizedImageForOcr();
   if (!imgData && !state.currentDoc.has_file) return toast("缺少原件图像，无法视觉精校", "error");
+  const isMulti = segs.length > 1;
+  const activeIdx = Math.max(0, Math.min(state.activeSegIndex, segs.length - 1));
   const taskId = beginAiTask(`视觉二次精校：${targetDocTitle}`, targetDocId);
   try {
     const data = await api("/api/ai/proofread", {
@@ -3069,14 +3360,22 @@ async function triggerProofreadOcr() {
         image_b64: imgData ? imgData.b64 : null,
         image_mime: imgData ? imgData.mime : null,
         segments: segs,
+        segment_index: isMulti ? activeIdx : null,
         source_lang: $("#sourceLangSelect").value,
       }),
     });
     syncCompletedDocInList(data.document);
     if (String(state.currentDocId) === String(targetDocId)) {
       state.currentDoc = data.document;
-      renderSegments();
-      toast("视觉二次精校完成！请查看标红/修正处，并可点击「🌐 精译/重译」同步更新译文。", "success");
+      const updatedSeg = (state.currentDoc.segments || [])[activeIdx];
+      const hasDiff = Boolean(updatedSeg && (updatedSeg.alt_ocr_text || "").trim() && (updatedSeg.alt_ocr_text || "").trim() !== (updatedSeg.original || "").trim());
+      renderSegments({ openDiff: hasDiff });
+      toast(
+        hasDiff
+          ? "视觉二次精校完成！已自动展开「异文核校」比对修正处，原有坐标骨架已保留。"
+          : "视觉二次精校完成！未发现与原稿有明显字词差异。",
+        "success"
+      );
     } else {
       toast(`《${targetDocTitle}》视觉二次精校完成（已自动保存）`, "success");
     }
@@ -4265,16 +4564,33 @@ function bindEvents() {
     });
   }
 
-  // More AI dropdown menu
-  const moreAiBtn = $("#btnMoreAi");
-  const moreAiMenu = $("#moreAiMenu");
-  if (moreAiBtn && moreAiMenu) {
-    moreAiBtn.addEventListener("click", (e) => {
+  // v3.9.0: Split OCR combo dropdown menu
+  const ocrSplitBtn = $("#btnOcrSplitMenu");
+  const ocrActionMenu = $("#ocrActionMenu");
+  if (ocrSplitBtn && ocrActionMenu) {
+    ocrSplitBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      moreAiMenu.classList.toggle("hidden");
+      ocrActionMenu.classList.toggle("hidden");
     });
-    moreAiMenu.addEventListener("click", () => moreAiMenu.classList.add("hidden"));
-    document.addEventListener("click", () => moreAiMenu.classList.add("hidden"));
+    ocrActionMenu.addEventListener("click", () => ocrActionMenu.classList.add("hidden"));
+    document.addEventListener("click", () => ocrActionMenu.classList.add("hidden"));
+  }
+  if ($("#btnReocrCompare")) {
+    $("#btnReocrCompare").addEventListener("click", openReocrCompareModal);
+  }
+  const closeReocrModal = () => { if ($("#reocrModelModal")) $("#reocrModelModal").classList.add("hidden"); };
+  if ($("#btnCloseReocrModal")) $("#btnCloseReocrModal").addEventListener("click", closeReocrModal);
+  if ($("#btnCancelReocrModal")) $("#btnCancelReocrModal").addEventListener("click", closeReocrModal);
+  if ($("#btnConfirmReocrModal")) {
+    $("#btnConfirmReocrModal").addEventListener("click", () => {
+      const val = ($("#reocrModelSelect") && $("#reocrModelSelect").value) || "";
+      const sep = val.indexOf("::");
+      if (sep < 0) return toast("请选择一个有效的模型", "error");
+      const providerId = val.slice(0, sep);
+      const modelId = val.slice(sep + 2);
+      closeReocrModal();
+      triggerOcr(false, { providerId, modelId, autoOpenDiff: true });
+    });
   }
 
   // Silent 2-second debounced auto-save for original, translation, page notes & metadata
@@ -4322,7 +4638,9 @@ function bindEvents() {
     } else if (e.key === "Escape") {
       if (docPickerState.open) closeDocPicker();
       if (modelPickerState.openKind) closeModelPickers();
-      if (moreAiMenu) moreAiMenu.classList.add("hidden");
+      if (ocrActionMenu) ocrActionMenu.classList.add("hidden");
+      if ($("#annCommentPopover")) $("#annCommentPopover").classList.add("hidden");
+      if ($("#selColorPopover")) $("#selColorPopover").classList.add("hidden");
       if (!$("#batchModal").classList.contains("hidden") && batchCtrl.running) {
         minimizeBatchToBackground(false);
       }
@@ -4565,7 +4883,7 @@ function bindEvents() {
   }
   $("#btnSendQa").addEventListener("click", () => sendQaQuestion());
   $("#qaInput").addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") sendQaQuestion(); });
-  $$(".chip-btn").forEach((c) => c.addEventListener("click", () => sendQaQuestion(c.dataset.q)));
+  $$(".chip-btn[data-q]").forEach((c) => c.addEventListener("click", () => sendQaQuestion(c.dataset.q)));
 
   // Export & Quick Obsidian
   $("#btnQuickObsidian").addEventListener("click", async () => {
@@ -5439,35 +5757,290 @@ function initCitationAndBibTools() {
   const bibModal = $("#bibEditorModal");
   if (!floatBar || !citeModal || !bibModal) return;
 
-  const selState = { text: "", field: "original" };
+  const selState = { text: "", field: "original", start: 0, end: 0, segmentId: "page_1", prefix: "", suffix: "", overlapping: [] };
   const bibEditState = { docId: null, docObj: null, returnToCite: false };
+  const colorPop = $("#selColorPopover");
+  const hoverBubble = $("#annHoverBubble");
+  const commentPop = $("#annCommentPopover");
+  const commentInput = $("#annCommentInput");
+  const commentQuote = $("#annCommentQuote");
+  const commentDelBtn = $("#btnDeleteAnnComment");
+  let activeCommentTarget = null;
 
-  const hideFloatBar = () => floatBar.classList.add("hidden");
+  const hideColorPop = () => { if (colorPop) colorPop.classList.add("hidden"); };
+  const hideFloatBar = () => {
+    floatBar.classList.add("hidden");
+    hideColorPop();
+  };
+  const hideCommentPop = () => {
+    if (commentPop) commentPop.classList.add("hidden");
+    activeCommentTarget = null;
+  };
+  const hideHoverBubble = () => { if (hoverBubble) hoverBubble.classList.add("hidden"); };
+
+  const findOverlappingAnns = (segId, field, start, end) => {
+    const anns = (state.currentDoc && Array.isArray(state.currentDoc.annotations)) ? state.currentDoc.annotations : [];
+    const segs = (state.currentDoc && state.currentDoc.segments) || [];
+    const seg = segs[state.activeSegIndex];
+    const fullText = seg ? String(seg[field] || "") : "";
+    return anns.filter((a) => {
+      if (!a || String(a.segment_id || "") !== segId || String(a.field || "") !== field) return false;
+      const sp = resolveAnnotationSpanJs(fullText, a);
+      if (!sp) return false;
+      return sp[0] < end && sp[1] > start;
+    });
+  };
 
   const checkTextSelection = (ev) => {
     if (!state.currentDoc) return hideFloatBar();
+    const segs = (state.currentDoc && state.currentDoc.segments) || [];
+    const seg = segs[state.activeSegIndex];
+    if (!seg) return hideFloatBar();
+
+    let field = "";
+    let start = 0;
+    let end = 0;
+    let fullText = "";
+    let anchorRect = null;
+
+    const richEl = ev.target && ev.target.closest ? ev.target.closest(".seg-rich-view") : null;
     const ta = ev.target && ev.target.closest ? ev.target.closest(".seg-orig-input, .seg-trans-input") : null;
-    if (!ta) return;
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    if (typeof start !== "number" || typeof end !== "number" || end - start < 2) {
-      return hideFloatBar();
+    if (richEl) {
+      const offs = getSelectionOffsetsInRichView(richEl);
+      if (!offs || offs.end - offs.start < 1) return hideFloatBar();
+      field = richEl.dataset.field || (richEl.classList.contains("seg-rich-orig") ? "original" : "translation");
+      start = offs.start;
+      end = offs.end;
+      fullText = String(seg[field] || "");
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount) anchorRect = sel.getRangeAt(0).getBoundingClientRect();
+    } else if (ta) {
+      start = ta.selectionStart;
+      end = ta.selectionEnd;
+      if (typeof start !== "number" || typeof end !== "number" || end - start < 1) return hideFloatBar();
+      field = ta.classList.contains("seg-orig-input") ? "original" : "translation";
+      fullText = String(ta.value || "");
+      anchorRect = ta.getBoundingClientRect();
+    } else {
+      return;
     }
-    const picked = (ta.value || "").slice(start, end).trim();
-    if (picked.length < 2) return hideFloatBar();
+
+    const rawSlice = fullText.slice(start, end);
+    const picked = rawSlice.trim();
+    if (!picked) return hideFloatBar();
+
+    // Trim leading/trailing whitespace from anchor range for cleaner Markdown output
+    const leadWs = rawSlice.length - rawSlice.trimStart().length;
+    const trailWs = rawSlice.length - rawSlice.trimEnd().length;
+    const cleanStart = start + leadWs;
+    const cleanEnd = Math.max(cleanStart + 1, end - trailWs);
+    const segId = getActiveSegmentId(seg, state.activeSegIndex);
+    const overlapping = findOverlappingAnns(segId, field, cleanStart, cleanEnd);
+
     selState.text = picked;
-    selState.field = ta.classList.contains("seg-orig-input") ? "original" : "translation";
+    selState.field = field;
+    selState.start = cleanStart;
+    selState.end = cleanEnd;
+    selState.segmentId = segId;
+    selState.prefix = fullText.slice(Math.max(0, cleanStart - 16), cleanStart);
+    selState.suffix = fullText.slice(cleanEnd, Math.min(fullText.length, cleanEnd + 16));
+    selState.overlapping = overlapping;
+
+    const boldBtn = $("#btnSelBold");
+    if (boldBtn) boldBtn.classList.toggle("active", overlapping.some((a) => a.is_bold));
+    const clearBtn = $("#btnSelClearStyle");
+    if (clearBtn) clearBtn.classList.toggle("hidden", overlapping.length === 0);
 
     floatBar.classList.remove("hidden");
-    const barW = floatBar.offsetWidth || 240;
-    const barH = floatBar.offsetHeight || 36;
-    const cx = ev.clientX || (ta.getBoundingClientRect().left + 120);
-    const cy = ev.clientY || (ta.getBoundingClientRect().top + 40);
+    hideColorPop();
+    const barW = floatBar.offsetWidth || 380;
+    const barH = floatBar.offsetHeight || 38;
+    const cx = ev.clientX || (anchorRect ? (anchorRect.left + anchorRect.width / 2) : 200);
+    const cy = (anchorRect && anchorRect.top > 40) ? anchorRect.top : (ev.clientY || 120);
     const left = Math.max(10, Math.min(cx - barW / 2, window.innerWidth - barW - 10));
     const top = Math.max(10, cy - barH - 12);
     floatBar.style.left = `${Math.round(left)}px`;
     floatBar.style.top = `${Math.round(top)}px`;
   };
+
+  const applyAnnotationUpdate = async (patch, { keepBar = false } = {}) => {
+    if (!state.currentDoc) return;
+    const targetDocId = state.currentDoc.id;
+    const payload = {
+      segment_id: selState.segmentId,
+      field: selState.field,
+      start_offset: selState.start,
+      end_offset: selState.end,
+      anchor_text: selState.text,
+      prefix_context: selState.prefix,
+      suffix_context: selState.suffix,
+      ...patch,
+    };
+    try {
+      const res = await api(`/api/documents/${encodeURIComponent(targetDocId)}/annotations`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      state.currentDoc.annotations = res.annotations || [];
+      // If applied while in textarea edit mode, switch that column to rich view so styling is visible immediately
+      const col = $(`#segmentsContainer .${selState.field === "original" ? "seg-col-orig" : "seg-col-trans"}`);
+      const ta = col && col.querySelector(".seg-textarea");
+      if (col && ta && !ta.classList.contains("hidden")) {
+        setColumnEditMode(col, false);
+      } else {
+        refreshActiveRichViews();
+      }
+      if (!keepBar) hideFloatBar();
+    } catch (e) {
+      toast(`标注保存失败：${e.message}`, "error");
+    }
+  };
+
+  const openCommentPopover = (target, anchorX, anchorY) => {
+    if (!commentPop || !commentInput) return;
+    hideFloatBar();
+    hideHoverBubble();
+    activeCommentTarget = target;
+    const qText = target.anchorText || "";
+    if (commentQuote) {
+      commentQuote.textContent = qText ? `“${qText.length > 70 ? qText.slice(0, 70) + "…" : qText}”` : "";
+      commentQuote.classList.toggle("hidden", !qText);
+    }
+    commentInput.value = target.comment || "";
+    if (commentDelBtn) commentDelBtn.classList.toggle("hidden", !target.annId || !(target.comment || "").trim());
+    commentPop.classList.remove("hidden");
+    const popW = commentPop.offsetWidth || 310;
+    const popH = commentPop.offsetHeight || 190;
+    const left = Math.max(12, Math.min((anchorX || window.innerWidth / 2) - popW / 2, window.innerWidth - popW - 12));
+    const top = Math.max(12, Math.min((anchorY || 180) + 12, window.innerHeight - popH - 12));
+    commentPop.style.left = `${Math.round(left)}px`;
+    commentPop.style.top = `${Math.round(top)}px`;
+    commentInput.focus();
+  };
+
+  const saveActiveComment = async () => {
+    if (!activeCommentTarget || !state.currentDoc) return hideCommentPop();
+    const txt = (commentInput.value || "").trim();
+    const targetDocId = state.currentDoc.id;
+    try {
+      let res;
+      if (activeCommentTarget.annId) {
+        res = await api(`/api/annotations/${encodeURIComponent(activeCommentTarget.annId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ comment: txt }),
+        });
+      } else if (txt) {
+        res = await api(`/api/documents/${encodeURIComponent(targetDocId)}/annotations`, {
+          method: "POST",
+          body: JSON.stringify({
+            segment_id: activeCommentTarget.segmentId,
+            field: activeCommentTarget.field,
+            start_offset: activeCommentTarget.start,
+            end_offset: activeCommentTarget.end,
+            anchor_text: activeCommentTarget.anchorText,
+            prefix_context: activeCommentTarget.prefix || "",
+            suffix_context: activeCommentTarget.suffix || "",
+            comment: txt,
+          }),
+        });
+      } else {
+        return hideCommentPop();
+      }
+      state.currentDoc.annotations = (res && res.annotations) || [];
+      const col = $(`#segmentsContainer .${activeCommentTarget.field === "original" ? "seg-col-orig" : "seg-col-trans"}`);
+      const ta = col && col.querySelector(".seg-textarea");
+      if (col && ta && !ta.classList.contains("hidden")) setColumnEditMode(col, false);
+      else refreshActiveRichViews();
+      hideCommentPop();
+      toast(txt ? "批注已保存" : "批注已清除", "success");
+    } catch (e) {
+      toast(`批注保存失败：${e.message}`, "error");
+    }
+  };
+
+  if ($("#btnSelBold")) {
+    $("#btnSelBold").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const currentlyBold = selState.overlapping.some((a) => a.is_bold);
+      applyAnnotationUpdate({ is_bold: !currentlyBold });
+    });
+  }
+  if ($("#btnSelColorToggle") && colorPop) {
+    $("#btnSelColorToggle").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const opening = colorPop.classList.contains("hidden");
+      if (!opening) return hideColorPop();
+      const rect = floatBar.getBoundingClientRect();
+      colorPop.classList.remove("hidden");
+      const popW = colorPop.offsetWidth || 220;
+      const left = Math.max(10, Math.min(rect.right - popW, window.innerWidth - popW - 10));
+      const top = Math.min(rect.bottom + 6, window.innerHeight - (colorPop.offsetHeight || 90) - 10);
+      colorPop.style.left = `${Math.round(left)}px`;
+      colorPop.style.top = `${Math.round(top)}px`;
+    });
+    colorPop.addEventListener("click", (e) => {
+      const btn = e.target.closest(".sel-swatch");
+      if (!btn) return;
+      e.stopPropagation();
+      if ("hl" in btn.dataset) applyAnnotationUpdate({ highlight_color: btn.dataset.hl });
+      else if ("tc" in btn.dataset) applyAnnotationUpdate({ text_color: btn.dataset.tc });
+    });
+  }
+  if ($("#btnSelComment")) {
+    $("#btnSelComment").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const existing = selState.overlapping.find((a) => (a.comment || "").trim()) || selState.overlapping[0] || null;
+      const rect = floatBar.getBoundingClientRect();
+      openCommentPopover({
+        annId: existing ? existing.id : null,
+        segmentId: selState.segmentId,
+        field: selState.field,
+        start: selState.start,
+        end: selState.end,
+        anchorText: selState.text,
+        prefix: selState.prefix,
+        suffix: selState.suffix,
+        comment: existing ? (existing.comment || "") : "",
+      }, rect.left + rect.width / 2, rect.bottom);
+    });
+  }
+  if ($("#btnSelClearStyle")) {
+    $("#btnSelClearStyle").addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!state.currentDoc || !selState.overlapping.length) return hideFloatBar();
+      try {
+        let latest = state.currentDoc.annotations || [];
+        for (const a of selState.overlapping) {
+          const res = await api(`/api/annotations/${encodeURIComponent(a.id)}`, { method: "DELETE" });
+          latest = res.annotations || [];
+        }
+        state.currentDoc.annotations = latest;
+        refreshActiveRichViews();
+        hideFloatBar();
+        toast("已清除该处样式与批注", "success");
+      } catch (err) {
+        toast(`清除失败：${err.message}`, "error");
+      }
+    });
+  }
+  if ($("#btnSaveAnnComment")) $("#btnSaveAnnComment").addEventListener("click", saveActiveComment);
+  if ($("#btnCancelAnnComment")) $("#btnCancelAnnComment").addEventListener("click", hideCommentPop);
+  if ($("#btnCloseAnnComment")) $("#btnCloseAnnComment").addEventListener("click", hideCommentPop);
+  if (commentDelBtn) {
+    commentDelBtn.addEventListener("click", async () => {
+      if (!activeCommentTarget || !activeCommentTarget.annId) return hideCommentPop();
+      commentInput.value = "";
+      await saveActiveComment();
+    });
+  }
+  if (commentInput) {
+    commentInput.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        saveActiveComment();
+      }
+    });
+  }
 
   const segContainer = $("#segmentsContainer");
   if (segContainer) {
@@ -5475,11 +6048,53 @@ function initCitationAndBibTools() {
     segContainer.addEventListener("keyup", (e) => {
       if (e.shiftKey || e.key === "ArrowLeft" || e.key === "ArrowRight") checkTextSelection(e);
     });
+    // Hover bubble preview on commented spans
+    segContainer.addEventListener("mouseover", (e) => {
+      const sp = e.target && e.target.closest ? e.target.closest(".ann-has-comment") : null;
+      if (!sp || !hoverBubble || (commentPop && !commentPop.classList.contains("hidden"))) return;
+      const cm = sp.dataset.comment || "";
+      if (!cm) return;
+      hoverBubble.textContent = cm;
+      hoverBubble.classList.remove("hidden");
+      const rect = sp.getBoundingClientRect();
+      const bw = hoverBubble.offsetWidth || 220;
+      const bh = hoverBubble.offsetHeight || 50;
+      const left = Math.max(10, Math.min(rect.left + rect.width / 2 - bw / 2, window.innerWidth - bw - 10));
+      const top = rect.top > bh + 16 ? (rect.top - bh - 8) : (rect.bottom + 8);
+      hoverBubble.style.left = `${Math.round(left)}px`;
+      hoverBubble.style.top = `${Math.round(top)}px`;
+    });
+    segContainer.addEventListener("mouseout", (e) => {
+      const sp = e.target && e.target.closest ? e.target.closest(".ann-has-comment") : null;
+      if (sp) hideHoverBubble();
+    });
+    // Click on commented span to edit or delete comment (when not dragging to select)
+    segContainer.addEventListener("click", (e) => {
+      const sp = e.target && e.target.closest ? e.target.closest(".ann-has-comment") : null;
+      if (!sp || !state.currentDoc) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+      const annId = sp.dataset.commentAnnId;
+      const ann = (state.currentDoc.annotations || []).find((a) => a && a.id === annId);
+      if (!ann) return;
+      e.stopPropagation();
+      const rect = sp.getBoundingClientRect();
+      openCommentPopover({
+        annId: ann.id,
+        segmentId: ann.segment_id,
+        field: ann.field,
+        start: ann.start_offset,
+        end: ann.end_offset,
+        anchorText: ann.anchor_text || sp.textContent || "",
+        comment: ann.comment || "",
+      }, rect.left + rect.width / 2, rect.bottom);
+    });
   }
   document.addEventListener("mousedown", (e) => {
-    if (!e.target.closest("#selectionFloatBar")) hideFloatBar();
+    if (!e.target.closest("#selectionFloatBar") && !e.target.closest("#selColorPopover")) hideFloatBar();
+    if (!e.target.closest("#annCommentPopover") && !e.target.closest(".ann-has-comment")) hideCommentPop();
   });
-  window.addEventListener("scroll", hideFloatBar, true);
+  window.addEventListener("scroll", () => { hideFloatBar(); hideHoverBubble(); }, true);
 
   const refreshCitePreview = () => {
     if (!state.currentDoc) return;
