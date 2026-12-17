@@ -20,9 +20,9 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Install PyInstaller
@@ -30,7 +30,7 @@ jobs:
       - name: Build macOS Apple Silicon DMG
         run: bash build/build_macos_dmg.sh AppleSilicon
       - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: macos-arm64-dmg
           path: dist/DocuLab-*-macOS-AppleSilicon.dmg
@@ -41,9 +41,9 @@ jobs:
     continue-on-error: true
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Install PyInstaller
@@ -51,7 +51,7 @@ jobs:
       - name: Build macOS Intel DMG
         run: bash build/build_macos_dmg.sh Intel
       - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: macos-intel-dmg
           path: dist/DocuLab-*-macOS-Intel.dmg
@@ -61,9 +61,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Install PyInstaller
@@ -77,7 +77,7 @@ jobs:
           $ver = if ($srv -match 'APP_VERSION\s*=\s*["'']([^"'']+)["'']') { $Matches[1] } else { '3.7.0' }
           iscc "/DMyAppVersion=$ver" build/installer_windows.iss
       - name: Upload Setup.exe artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-setup-exe
           path: dist/DocuLab-*-Windows-Setup.exe
@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Package clean portable ZIP
         run: |
           python3 - <<'PY'
@@ -113,7 +113,7 @@ jobs:
           print(f"Created {out_zip}")
           PY
       - name: Upload Portable ZIP artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: portable-zip
           path: dist/DocuLab-*.zip
@@ -125,14 +125,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: release-assets
           merge-multiple: true
       - name: List release assets
         run: ls -lh release-assets
       - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           name: "DocuLab（史师傅厨房）${{ inputs.release_tag || github.ref_name }}"
