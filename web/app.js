@@ -404,9 +404,10 @@ async function loadDocuments(preferredDocId = null, selectOpts = {}) {
 
 function isProviderReady(p) {
   if (!p) return false;
-  if (p.id === "ollama") return Boolean(p.enabled);
-  if (p.api_type === "mineru" && p.base_url && !p.base_url.toLowerCase().includes("mineru.net")) return Boolean(p.enabled);
-  if (p.api_type === "paddleocr" && p.base_url && !p.base_url.toLowerCase().includes("aistudio-app.com") && !p.base_url.toLowerCase().includes("/ocr/jobs")) return Boolean(p.enabled && p.base_url.trim());
+  if (!p.enabled) return false;
+  if (p.id === "ollama") return true;
+  if (p.api_type === "mineru" && p.base_url && !p.base_url.toLowerCase().includes("mineru.net")) return true;
+  if (p.api_type === "paddleocr" && p.base_url && !p.base_url.toLowerCase().includes("aistudio-app.com") && !p.base_url.toLowerCase().includes("/ocr/jobs")) return Boolean(p.base_url.trim());
   return Boolean(p.api_key && p.api_key.trim());
 }
 
@@ -4003,7 +4004,13 @@ async function saveAndActivateCurrentProvider(forceEnable = false, testedModelId
   const apiType = $("#provApiType").value;
   const proxyMode = $("#provProxyMode") ? $("#provProxyMode").value : (p.proxy_mode || "inherit");
   const customProxy = $("#provCustomProxy") ? $("#provCustomProxy").value.trim() : (p.custom_proxy || "");
-  const enabled = forceEnable || !!apiKey ? true : $("#provEnabledToggle").checked;
+  const hadKeyBefore = Boolean((p.api_key || "").trim());
+  const enabled = forceEnable
+    ? true
+    : (!hadKeyBefore && Boolean(apiKey) && !p.enabled)
+      ? true
+      : $("#provEnabledToggle").checked;
+  if ($("#provEnabledToggle")) $("#provEnabledToggle").checked = enabled;
   const updatedModels = (p.models || []).map((m) => (testedModelId && m.id === testedModelId ? { ...m, verified: true } : m));
 
   await api("/api/providers", {
@@ -4015,7 +4022,7 @@ async function saveAndActivateCurrentProvider(forceEnable = false, testedModelId
 
   let switched = false;
   const saved = state.providers.find((x) => x.id === p.id);
-  if (saved && (saved.api_key || saved.id === "ollama" || (saved.api_type === "mineru" && saved.base_url && !saved.base_url.toLowerCase().includes("mineru.net"))) && saved.models && saved.models.length) {
+  if (saved && saved.enabled && (saved.api_key || saved.id === "ollama" || (saved.api_type === "mineru" && saved.base_url && !saved.base_url.toLowerCase().includes("mineru.net"))) && saved.models && saved.models.length) {
     const curOcr = state.providers.find((x) => x.id === state.settings.ocr_provider_id);
     const curTr = state.providers.find((x) => x.id === state.settings.translate_provider_id);
     const updates = {};
@@ -5043,6 +5050,16 @@ function bindEvents() {
     });
   }
   $("#btnToggleKeyVis").addEventListener("click", () => { const i = $("#provApiKey"); i.type = i.type === "password" ? "text" : "password"; });
+
+  if ($("#provEnabledToggle")) {
+    $("#provEnabledToggle").addEventListener("change", async () => {
+      const p = state.providers.find((x) => x.id === state.selectedProviderId);
+      if (!p) return;
+      await saveAndActivateCurrentProvider(false);
+      const isOn = $("#provEnabledToggle").checked;
+      toast(isOn ? `已启用「${p.name}」` : `已停用「${p.name}」（左侧栏与换模型列表已隐藏）`, "info");
+    });
+  }
 
   $("#btnSaveProvider").addEventListener("click", async () => {
     const switched = await saveAndActivateCurrentProvider(false);
