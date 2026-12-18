@@ -1,0 +1,10 @@
+{
+  "chat_template.jinja": "c6a5f1387c6baa0befecc39e36f293e44baba865a9c7809ac93fae1604b2c210",
+  "config.json": "762025491b206967a3c29c3e36ff2cccd8af6a8c750360b61dc91882b573f759",
+  "generation_config.json": "7cecf81e246f8db6bcc4c14f22313dd7decf2d6a70dd1b45c4d237a2e6927405",
+  "model.safetensors": "83f4e433b044fd23f9ea7eb3acbc7d59e4fe11a1fdf3c3129b7021d0ab4f8fd4",
+  "preprocessor_config.json": "7b46cf09f350fa1cd3bfd4d20fe8b8532e76dcc5d892a0052660f803c8ad532b",
+  "processor_config.json": "b71fbc3e22a7dbe04622e1a2641e8553375bc1434875ac438066c58a88b974b1",
+  "tokenizer.json": "6269eb38f25c20c0f2ba676577f2e5603f79eab3be573dfdaa727ca6eeb5522d",
+  "tokenizer_config.json": "74f51078120066292803d9dfe5437f67b778c5ef6d16eb04dbc6a3f7a13e5826"
+}

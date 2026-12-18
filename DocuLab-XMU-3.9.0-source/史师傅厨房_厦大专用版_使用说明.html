@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>史师傅厨房 · 厦大专用版 | 安装与使用说明</title>
+<style>
+:root{--ink:#182e43;--navy:#123854;--teal:#146456;--red:#a23726;--weak:#516779;--line:#d7e0e4;--paper:#fff;--wash:#f3f6f7;--serif:"Songti SC","STSong","Noto Serif CJK SC","SimSun",serif}
+*{box-sizing:border-box}html{scroll-padding-top:82px}body{margin:0;background:var(--wash);color:var(--ink);font:16px/1.85 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}a{color:#115c82;text-underline-offset:4px}a:hover{color:var(--red)}button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #d88144;outline-offset:3px}
+.wrap{width:min(1180px,94%);margin:auto}header{position:sticky;top:0;background:#fff;z-index:5;border-bottom:1px solid var(--line)}.line,.brand,.tools,footer{display:flex;align-items:center;gap:12px}.line,footer{justify-content:space-between}.line{height:66px}.brand{color:var(--ink);text-decoration:none;font-weight:700;font-size:18px;line-height:1.3}.brand svg{width:36px;height:36px;flex:none}.brand small{font-size:14px;border-left:1px solid #c4d0d7;padding-left:12px;color:var(--weak);font-weight:500}.tools button,.tools a{font-size:14px;line-height:1.5;border:1px solid #ccd7de;border-radius:7px;padding:7px 13px;background:white;color:var(--navy);text-decoration:none}.tools a{display:none}.tools button:hover,.tools a:hover{background:#eef4f8}
+.layout{display:grid;grid-template-columns:222px minmax(0,1fr);gap:36px;padding-block:32px 50px}aside{position:sticky;top:96px;max-height:calc(100vh - 115px);overflow:auto;align-self:start;padding:2px 4px 10px}aside h2,.eyebrow{font-size:12px;letter-spacing:.14em;font-weight:700}aside h2{margin:5px 0 14px 10px;color:var(--weak)}nav a{display:flex;align-items:center;gap:14px;color:#304b60;text-decoration:none;border-radius:6px;padding:8px 10px;font-size:14px;font-weight:500;line-height:1.65}nav a span,.num{font:13px/1.2 ui-monospace,Consolas,monospace;color:#607a8d}nav a:hover{background:#e6edef}nav a[aria-current]{color:#133f61;background:#e1ebf2;font-weight:700}nav a[aria-current] span{color:var(--red)}aside p{font-size:13px;color:var(--weak);margin:20px 10px 6px;border-top:1px solid var(--line);padding-top:14px}
+main{min-width:0;background:var(--paper);border-radius:14px;border:1px solid var(--line);overflow:hidden}.hero{position:relative;padding:39px clamp(23px,5vw,59px) 36px;background:var(--navy);color:#fff;isolation:isolate}.hero svg{position:absolute;right:-26px;top:10px;width:235px;max-width:43%;height:auto;z-index:-1;opacity:.22}.eyebrow{color:#c6dedc}.hero h1{font:700 clamp(30px,4vw,44px)/1.34 var(--serif);letter-spacing:.03em;margin:13px 0}.hero p{margin:0;color:#e2edf4;max-width:32em}.hero a{display:inline-block;color:white;text-decoration:none;border-bottom:1px solid #a5c5d7;font-size:14px;margin:23px 22px 0 0}.hero a:hover{color:#ffddab}
+article{padding:0 clamp(23px,5vw,59px)}section{padding:34px 0 35px;border-bottom:1px solid var(--line)}section h2{font:700 26px/1.45 var(--serif);letter-spacing:.015em;margin:0 0 17px;display:flex;align-items:baseline;gap:12px;color:var(--navy)}.num{font-size:16px;color:var(--red);font-weight:600}h3{font-size:18px;line-height:1.55;margin:24px 0 8px;color:var(--navy)}p{margin:9px 0}section>:last-child,li>:last-child{margin-bottom:0}strong,b{font-weight:650}ol,ul{padding-left:1.55em;margin:10px 0}li{padding-left:.22em;margin:.43em 0}li::marker{color:#23637a;font-weight:650}.note,.warn,.example{margin:18px 0;padding:13px 18px;font-size:15px;border-left:3px solid #247663;background:#eef7f3}.warn{border-color:#c45b3d;background:#fcf4ee}.warn b{color:var(--red)}.note b{color:var(--teal)}.example{border-color:#859aad;background:#f2f5f8}.minor,footer{font-size:14px;color:var(--weak)}code,kbd{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-size:.91em;background:#edf2f5;border-radius:4px;padding:.12em .32em;overflow-wrap:anywhere}kbd{border:1px solid #d0dbdf;border-bottom-width:2px;background:#fafbfb;white-space:nowrap}table{width:100%;border-spacing:0;border-collapse:collapse;font-size:15px;text-align:left;margin:15px 0 19px;table-layout:fixed}th,td{padding:11px 13px;vertical-align:top;border-bottom:1px solid var(--line);line-height:1.72}th{background:#eaf0f4;font-weight:650;color:var(--navy)}th:first-child{width:27%}tbody th{background:#f6f8f9}table.os th:first-child{width:21%}.path{font-size:15px;font-weight:600;color:#155a72;margin-bottom:12px}
+.routes{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid #c3d1dc;border-radius:9px;overflow:hidden}.routes a{display:block;text-decoration:none;padding:15px 17px;line-height:1.5;font-weight:650;background:#fcfdfe;color:#143d5a}.routes a+a{border-left:1px solid #c3d1dc}.routes a:hover{background:#eff6fb}.routes small{display:block;color:var(--weak);font-size:13px;margin:6px 0 0;font-weight:400}.routes a span{color:#ad402f;float:right}
+.demo{margin:18px 0;border:1px solid #c5d4df;border-radius:10px;padding:19px 22px;background:#f5f8fb}.demo h3{margin:0 0 13px;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px}.demo h3 small{color:#61778c;font-weight:400;font-size:13px}.pick{display:grid;grid-template-columns:9em 1fr;align-items:center;font-size:15px;margin:9px 0}.pick span{background:white;border:1px solid #c7d6df;border-radius:6px;padding:6px 12px;color:#123957}.pick span:after{content:'⌄';float:right;color:#53718e}.demo p{font-size:14px}.demo .choices{display:flex;gap:8px;flex-wrap:wrap}.choices button{background:white;border:1px solid #bbcedb;border-radius:6px;padding:6px 14px;font-size:14px}.choices button[aria-pressed=true]{color:#fff;background:#1a567a;border-color:#1a567a}.choices button:hover{border-color:#1a567a}.demo #advice{color:#124767;min-height:3.5em}.calc{display:flex;align-items:center;gap:13px;flex-wrap:wrap;margin-top:13px}.calc input{width:5em;padding:5px 8px;border:1px solid #98b2c1;border-radius:5px;background:white;margin-left:5px}.calc output{font-weight:bold;color:var(--teal)}
+details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointer;color:var(--navy);font-weight:600}details p{font-size:15px;margin:8px 0 2px}details:last-child{border-bottom:none}footer{padding:23px 0 27px;align-items:flex-start}footer a{flex:none}footer p{margin:0}#faq{padding-bottom:22px}.printonly{display:none}
+@media(max-width:950px){.layout{display:block;padding-top:16px}aside{position:static;max-height:none;padding:0 0 17px;overflow:visible}aside h2,aside p{display:none}nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}nav a{padding:6px 8px;gap:6px}.tools a{display:inline-block}}
+@media(max-width:620px){body{font-size:15px}.wrap{width:95%}.line{height:57px}.brand{font-size:16px;gap:7px}.brand small{font-size:12px;padding-left:7px}.brand svg{width:28px;height:28px}.tools{gap:5px}.tools button,.tools a{font-size:13px;padding:5px 8px}.hero{padding:26px 18px}.hero svg{opacity:.13}.hero a{margin:13px 11px 0 0}.layout{padding-top:10px}nav{grid-template-columns:1fr 1fr}nav a{font-size:13px;padding:4px 3px}article{padding:0 17px}section{padding:25px 0}section h2{font-size:22px;gap:8px}h3{font-size:17px}th,td{padding:9px 6px;font-size:14px}th:first-child{width:30%}.routes{grid-template-columns:1fr}.routes a{padding:10px 13px}.routes a+a{border-left:0;border-top:1px solid var(--line)}.routes small{margin-top:2px}.demo{padding:14px}.pick{grid-template-columns:1fr;gap:4px;font-size:14px}.warn,.note,.example{padding:12px}.calc{gap:9px}footer{display:block}table.os,table.os tbody,table.os tr,table.os th,table.os td{display:block;width:100%}table.os thead{display:none}table.os th:first-child{width:100%;background:#eaf0f4}table.os td::before{content:attr(data-os);display:block;color:#496a7e;font-size:12px;font-weight:650}.eyebrow{font-size:11px;letter-spacing:.06em}}
+@media(max-width:355px){.brand small{display:none}}
+@media print{@page{size:A4;margin:16mm 17mm}body{background:white;color:#111;font:10.5pt/1.6 "PingFang SC","Microsoft YaHei",sans-serif}header,aside,.tools,.hero a,.hero svg,.choices,#advice,.calc,footer>a,.noprint{display:none!important}.printonly{display:block}.wrap,.layout,main,article{width:100%;display:block;padding:0;margin:0;border:0;overflow:visible}.hero{padding:0 0 12px;background:white;border-bottom:2px solid #153b56}.hero,.hero p,.eyebrow{color:var(--navy)}.hero h1{font-size:24pt;margin:5px 0}section{padding:16px 0}section h2{font-size:17pt;margin:0 0 10px}h3{font-size:12pt;margin:11px 0 5px}h2,h3,summary,thead{break-after:avoid}tr,li,.demo,.warn,.note,.example,details,.routes{break-inside:avoid}table,td,th,.note,.example,.warn,details p,.minor,.path,footer,.demo p,.pick{font-size:10pt}td,th{padding:6px}p,ol,ul,li{margin:4px 0}table{margin:8px 0}details{padding:7px 0}details:not([open])>p{display:block}a{color:inherit;text-decoration:none}.routes a{padding:8px}.routes span{display:none}.demo{padding:10px}.demo h3{margin:0}.hero,.demo,.warn,.example,.note,th{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style>
+</head>
+<body id="top">
+<header><div class="wrap line"><a class="brand" href="#top"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  
+  <circle cx="100" cy="100" r="96" fill="#E43326" />
+  <g transform="translate(100 100) scale(0.80) translate(-100 -100)" fill="none" stroke="#FFFDF7" stroke-width="18.5" stroke-linecap="round" stroke-linejoin="round">
+    
+    <path d="M 55 41 Q 100 16 145 41" />
+    <path d="M 100 26 L 100 50" />
+    
+    <ellipse cx="100" cy="68" rx="28" ry="14" />
+    
+    <path d="M 51 74 Q 36 55 25 80 Q 15 110 31 140" />
+    <path d="M 149 74 Q 164 55 175 80 Q 185 110 169 140" />
+    
+    <path d="M 100 82 L 100 144" />
+    
+    <path d="M 58 104 L 76 104" />
+    <path d="M 124 104 L 142 104" />
+    
+    <path d="M 49 125 L 151 125" />
+    
+    <path d="M 46 158 Q 100 198 154 158" />
+    
+    <path d="M 100 141 Q 90 154 79 161" />
+    <path d="M 100 141 Q 110 154 121 161" />
+  </g>
+</svg>史师傅厨房<small>厦大专用版</small></a>
+<div class="tools"><a href="#contents">目录</a><button id="print" type="button">打印 / 存为 PDF</button></div></div></header>
+<div class="wrap layout">
+<aside id="contents"><h2>使用说明　/　目录</h2><nav aria-label="章节目录"><a href="#start"><span>01</span>解压与启动</a><a href="#setup"><span>02</span>首次选择模型</a><a href="#campus"><span>03</span>绑定厦大密钥</a><a href="#device"><span>04</span>本机 OCR 与 GPU</a><a href="#first"><span>05</span>单页识别与研读</a><a href="#batch"><span>06</span>批量处理</a><a href="#proof"><span>07</span>核校、批注与引用</a><a href="#project"><span>08</span>项目书库与记忆</a><a href="#export"><span>09</span>导出与同步</a><a href="#backup"><span>10</span>备份与迁移</a><a href="#faq"><span>11</span>常见问题与快捷键</a></nav><p>DocuLab 3.9.0-XMU.3<br>macOS · Windows x64<br>2026 年 12 月 18 日</p></aside>
+<main>
+<div class="hero">
+<svg viewBox="0 0 250 260" fill="none" stroke="#c8e7f6" stroke-width="1.4" aria-hidden="true"><g transform="rotate(14 125 130)"><rect x="36" y="20" width="168" height="212" rx="3"/><path d="M46 20V8h173v211h-15M54 42h98m-98 8h65m-65 29h130m-130 10h118m-118 10h130m-130 10h81m-81 23h130m-130 10h103m-103 10h85m-85 10h130m-130 10h95m-95 10h58m-58 26h36"/><circle cx="166" cy="188" r="26"/><circle cx="166" cy="188" r="21"/><path d="M155 188h22m-11-11v22"/></g></svg>
+<div class="eyebrow">DOCULAB　/　史师傅厨房 · 厦大专用版</div><h1>安装与使用说明</h1>
+<p>从第一张档案照片开始，识别原文、核对字句，再用厦大模型翻译和研读。没有校园网时，也可以先整理原文。</p>
+<a href="#start">第一次打开 ↘</a><a href="#mac-open">Mac 打开被拦截 ↘</a><a href="#campus">已有厦大密钥 ↘</a><a href="#batch">处理整本 PDF ↘</a></div>
+<article>
+<section id="start"><h2><span class="num">01</span>解压与启动</h2>
+<p>选择与你的电脑匹配的<strong>厦大专用版完整 ZIP</strong>。两个版本都带有 Python 和 MiniCPM-OCR 1.0 的模型权重，无需另行部署模型服务。</p>
+<table class="os"><thead><tr><th>操作</th><th>Mac</th><th>Windows</th></tr></thead><tbody>
+<tr><th>适用电脑</th><td data-os="Mac">Apple 芯片，macOS 14 或更高版本。此包不适用于 Intel Mac。</td><td data-os="Windows">Windows x64，使用 64 位 Intel 或 AMD 处理器。</td></tr>
+<tr><th>压缩包后缀</th><td data-os="Mac"><code>_macOS-arm64_App.zip</code></td><td data-os="Windows"><code>_Windows-x64.zip</code></td></tr>
+<tr><th>双击启动</th><td data-os="Mac"><code>史师傅厨房-厦大专用版.app</code></td><td data-os="Windows"><code>启动_厦大专用版.bat</code></td></tr>
+<tr><th>首次使用 MiniCPM</th><td data-os="Mac"><strong>可直接离线识别。</strong>推理组件已随包提供。</td><td data-os="Windows">普通包<strong>首次测试或识别会自动联网安装组件</strong>。安装完成后可离线识别。另有<a href="#offline">离线 CPU 包制作方法</a>。</td></tr></tbody></table>
+<p><strong>Mac 用户</strong>请双击 ZIP 解压，把「史师傅厨房-厦大专用版.app」拖到「应用程序」文件夹，再双击打开。访达可能隐藏 .app 后缀。若拿到的是旧版文件夹，请保留整个文件夹，双击其中的 <code>启动_厦大专用版.command</code>。</p>
+<p><strong>Windows 用户</strong>请将整个 ZIP 解压到本机文件夹，保留各子文件夹的相对位置，再双击启动文件。</p>
+<h3>进入和退出工作台</h3>
+<ol><li>启动后，终端会显示「史师傅厨房 · 厦大专用版」，随后浏览器打开工作台。若没有自动打开，请复制终端中的访问地址，通常为 <code>http://127.0.0.1:18765</code>。端口被占用时以终端显示为准。</li>
+<li>使用期间保留终端窗口。退出前先保存，等批量任务结束，再回到终端按 <kbd>Ctrl</kbd> + <kbd>C</kbd>。关掉浏览器标签页后本地服务仍可能运行。</li></ol>
+<p class="minor">原版与厦大版可以并存。若曾使用原版，启动厦大版后看不到旧文献，请先读<a href="#backup">备份与迁移</a>。</p>
+<h3 id="mac-open">Mac 首次打开时被系统拦截怎么办？</h3>
+<p>如果提示「无法验证开发者」或「Apple 无法验证此 App 是否包含恶意软件」，请先确认安装包来自可信的发布者，且文件未经改动。无法确认时，请先联系提供安装包的人。</p>
+<ol><li>双击「史师傅厨房-厦大专用版」后，若弹窗只有「完成」和「移到废纸篓」，选「完成」。若显示「取消」，选「取消」。</li><li>在尝试打开后的一小时内，点屏幕左上角的苹果菜单，进入「系统设置」→「隐私与安全」，向下滚动到「安全性」。</li><li>找到写有「史师傅厨房-厦大专用版」的拦截提示，点旁边的「打开」或「仍要打开」。在确认窗口中再次选择打开，按提示输入 Mac 登录密码。以后通常可以直接双击启动。</li></ol>
+<p><strong>找不到按钮？</strong>超过一小时，请重新双击一次 App，再回到「隐私与安全」查看。如果是学校统一管理的 Mac，可能需要联系管理员。</p>
+<div class="warn">如果提示「已损坏」「将对电脑造成伤害」或检测到恶意软件，请停止打开，联系发布者核实并获取可靠副本。请勿关闭系统安全保护。</div>
+<p class="minor">参阅 <a href="https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac" target="_blank" rel="noopener">Apple 支持《打开来自未知开发者的 Mac App》</a>。</p>
+</section>
+<section id="setup"><h2><span class="num">02</span>第一次选择模型</h2>
+<p>首次打开会看到「选择默认模型」。<strong>OCR 引擎</strong>负责把扫描图识别为文字，<strong>翻译与研读模型</strong>负责翻译、问答和提取实体。两项可以分别选择。</p>
+<div class="demo"><h3>选择默认模型 <small>操作示意 · 此处不填写密钥</small></h3>
+<div class="pick"><b>OCR 引擎</b><span>MiniCPM-OCR 1.0 · 本机</span></div>
+<div class="pick"><b>翻译与研读模型</b><span>厦大校内 · glm-5.3-flash-local</span></div>
+<p><b>是否绑定厦门大学 API Key？</b></p>
+<div class="choices" role="group" aria-label="选择情形，查看操作提示"><button type="button" aria-pressed="true">暂不绑定</button><button type="button" aria-pressed="false">有密钥，在校内</button><button type="button" aria-pressed="false">有密钥，在校外</button></div>
+<p id="advice" aria-live="polite">选「暂不绑定」，点「保存选择并进入」。现在可以识别原文，等接入校园网并绑定密钥后再翻译。</p>
+<div class="printonly">暂不绑定时点「保存选择并进入」。选择「现在绑定」后，校内可「测试并保存」，校外可「仅保存并进入」。</div></div>
+<p>厦大模型排在翻译列表前面。只想试用 OCR，也可以先保留推荐的翻译模型。标有「待配置」的服务需要到「平台设置 → 模型服务」补充连接信息并启用。</p>
+<div class="note"><b>下次打开会怎样？</b> 已绑定厦大密钥，或已保存 OCR 和翻译与研读两项选择，程序就会直接进入工作台。首次按 <kbd>Esc</kbd> 退出且未保存，下一次仍会提示。日后换模型无需重做向导。</div>
+<h3>接下来想做什么？</h3>
+<div class="routes"><a href="#first">识别一页档案<span>↘</span><small>从一张图片开始</small></a><a href="#campus">连接厦大模型<span>↘</span><small>保存、测试与换密钥</small></a><a href="#device">确认 GPU 加速<span>↘</span><small>用内置样图测试</small></a></div>
+</section>
+<section id="campus"><h2><span class="num">03</span>绑定厦门大学 API Key</h2>
+<p class="path">平台设置 → 模型服务 → 厦门大学 · 南强智枢</p>
+<ol><li>接入校园网，或使用可访问校内服务的学校 VPN。登录<a href="https://token.xmu.edu.cn" target="_blank" rel="noopener noreferrer">南强智枢（token.xmu.edu.cn）</a>，在个人账户中创建并复制 API Key。请使用自己的密钥。</li>
+<li><b>还在首次设置窗口时</b>，选「现在绑定」，将密钥粘贴到「个人 API Key」。在校内点「测试并保存」。校外暂时连不上时，点「仅保存并进入」，回校后再测。</li>
+<li><b>已经进入工作台时</b>，沿上方路径进入服务页面，确认服务已启用，粘贴密钥，选择模型，点「测试连接并自动保存」。暂时无法连接时可点「仅保存配置」。仅保存不会验证密钥。</li>
+<li>找到准备使用的模型，点「设为翻译」。检查左下角「翻译与研读」显示的名称，再选一页可公开的材料试译。绑定密钥后仍可选择其他服务商。</li></ol>
+<table><thead><tr><th>预设选项</th><th>模型 ID 与用途</th></tr></thead><tbody>
+<tr><th>厦大校内</th><td><code>glm-5.3-flash-local</code>　首次设置优先列出，可用于翻译与研读。这里的「校内」指学校提供的服务，调用时需要联网。</td></tr>
+<tr><th>厦大云端</th><td><code>deepseek-v4.1-flash</code>　可作为另一个翻译与研读选项。使用前先确认材料能否交给云端处理。</td></tr></tbody></table>
+<p>以上是软件预设的名称，实际可用范围以个人账号为准。两项预设都用于处理文字。识别扫描件可继续使用 MiniCPM。需要更新列表时，点「拉取远程模型」，也可以按学校平台提供的准确 ID「手动添加模型」。</p>
+<p>厦大接口已预设为 <code>https://token.xmu.edu.cn/v1</code>，使用直连。更换密钥时，用新密钥替换输入框中的掩码并重新测试。解绑时清空密钥，点「仅保存配置」。</p>
+<div class="warn"><b>处理未公开档案前</b>，请确认馆方授权和资料使用要求。MiniCPM 仅识别时在本机处理图像。调用远程翻译或问答时，所选服务会收到相关文字、问题和上下文。改用远程图像模型时还可能发送原图或局部图像。</div>
+</section>
+<section id="device"><h2><span class="num">04</span>MiniCPM 与 GPU 加速</h2>
+<p class="path">平台设置 → 模型服务 → MiniCPM-OCR · 本机</p>
+<p>在「本机识别设备」中选择模式，点「测试本机识别并保存」。软件会加载模型并识别内置样图。看到测试通过后，查看结果中的<strong>实际设备、用时和识别文字</strong>，再确认模型旁显示「默认识别」。若没有，点「设为识别」。</p>
+<table class="os"><thead><tr><th>选择</th><th>Mac · Apple 芯片</th><th>Windows · x64</th></tr></thead><tbody>
+<tr><th>日常使用</th><td data-os="Mac">默认优先使用 Apple GPU（MPS）。不可用时可改用 CPU，部分运算也可能由 CPU 完成。</td><td data-os="Windows">「自动」在新电脑上先装 CPU 组件。安装好 CUDA 组件后，自动模式会优先尝试 NVIDIA GPU。</td></tr>
+<tr><th>验证 GPU</th><td data-os="Mac">选「指定 Apple GPU」后测试。成功时显示 <code>GPU (MPS)</code>。此模式遇到不支持的运算会报告错误。</td><td data-os="Windows">选「指定 NVIDIA CUDA」后测试。首次会额外下载数 GB 组件，需要兼容 CUDA 13.0 的 NVIDIA 显卡和驱动。成功时显示 <code>GPU (NVIDIA CUDA)</code>。</td></tr>
+<tr><th>不用 GPU</th><td data-os="Mac">改选「仅 CPU」再测试。无需下载其他组件。</td><td data-os="Windows">选「仅 CPU」。首次缺少 CPU 组件时程序会自动安装，进度见终端。</td></tr></tbody></table>
+<p>指定 GPU 后若设备不可用，程序会提示错误。想继续工作，改选自动模式或「仅 CPU」并重新测试。MiniCPM 只在需要时加载，空闲约五分钟后释放模型，再次识别时需等待重新加载。</p>
+<h3 id="offline">给没有网络的 Windows 电脑准备离线包</h3>
+<ol><li>在一台能联网的 Windows x64 电脑上完整解压普通包，双击 <code>制作离线分享包.bat</code>。保留终端窗口，等待下载、安装和样图识别自检完成。</li>
+<li>确认程序目录出现以 <code>_离线CPU.zip</code> 结尾的新文件，将这个 ZIP 复制到目标电脑。普通包运行一次后下载的组件保存在个人目录，直接复制原程序文件夹不会带上这些组件。</li>
+<li>在目标电脑完整解压并启动，选择「仅 CPU」。首次测试时程序从随包文件安装组件。此包只解决本机 CPU 识别，CUDA 加速和厦大模型仍需各自的网络条件。</li></ol>
+</section>
+<section id="first"><h2><span class="num">05</span>从一页原件开始研读</h2>
+<p>建议先用一页可以公开的印刷档案试读，确认识别顺序和译名，再处理整卷。</p>
+<ol><li><strong>建立项目。</strong>打开「项目书库」，点「新建研究项目」，填写项目名称、研究时期和简介，点「保存项目记忆」。同一课题的档案和论文可以放进同一个项目。</li>
+<li><strong>导入原件。</strong>回到「文献研读」，确认当前项目，点「导入文件」，选择 JPG、PNG、WebP 或 PDF。整批照片可用「导入文件夹」。TXT、Markdown 等已有文字的材料可直接阅读和翻译。</li>
+<li><strong>查看原图。</strong>在左侧打开文件。多页 PDF 可切换单页或连续滚动，在页码框输入数字并回车跳转。展开上方参数栏，按需选择文献体例、原文语种、目标语言和译风。</li>
+<li><strong>只读原文。</strong>确认左下角「视觉识别 (OCR)」是 MiniCPM。翻译服务尚未配置时，直接点「本机识别原文」。如果主按钮显示「一键识别并翻译」，请点它<strong>右侧的小箭头</strong>，选「仅识别原文（不翻译）」。</li>
+<li><strong>校正再翻译。</strong>逐行对照左侧原件和右侧原文，点「编辑文本」改正错字，再点「完成编辑」并保存。连上校园网、确认翻译模型后，点「精译 / 重译」即可使用校订后的文字。无需再识别这页。</li></ol>
+<div class="example"><b>例　校外整理，回校研读</b><p>在档案馆里先用 MiniCPM 识别一封三页信件。把信头日期、收发人姓名和手写边注逐页核对，将存疑处写入笔记。回校后打开同一文献，对需要翻译的页点「精译 / 重译」。若此前在线翻译失败但原文已保存，也从这一步继续。</p></div>
+<h3>把问题限定在材料范围内</h3>
+<p>点「研读助手」，选「仅问当前页」或「问整篇档案」。整篇问答前，先检查相关页是否已有原文。例如，可以把问题限定在发信人与被转述者的立场上。</p>
+<div class="example">请按原文列出发信人对这项提议的意见。每条附一句可核对的原文，并区分发信人自己的判断和他转述的意见。缺少依据的地方请标明。</div>
+<p>使用「提取历史实体」整理人物、地点、机构和纪年。检查同名人物和缩写，再到「项目书库 → 实体索引」回查相关文献。AI 给出的引句、日期与页码都应回到原件复核。</p>
+</section>
+<section id="batch"><h2><span class="num">06</span>批量处理图片和 PDF</h2>
+<p class="path">文献研读 → 批量处理 → 选择范围和处理引擎</p>
+<table><thead><tr><th>手里的材料</th><th>怎么选</th></tr></thead><tbody>
+<tr><th>可复制文字的 PDF</th><td>选「提取原生文字层」。抽查字序、换行和脚注。若提取为空或出现乱码，再用图像识别。</td></tr>
+<tr><th>扫描 PDF、档案照片</th><td>将 MiniCPM 设为默认识别模型，选「逐页视觉识别」。先试读字迹模糊、有边注和版面复杂的几页。</td></tr>
+<tr><th>双栏论文、复杂版式</th><td>可比较「MinerU 批量识别」与「飞桨批量识别」。需事先配置相应的本地或云端服务。需要坐标定位时优先测试这些引擎。</td></tr>
+<tr><th>已经识别的长文献</th><td>选「指定页码精译」，输入如 <code>45-68</code> 的页码范围，只翻译选定部分。这里按文献中的页序选择，请先核对起止页。</td></tr>
+<tr><th>横置或倒置的照片</th><td>先备份原图，再用「图片方向纠偏」预览，确认方向无误后才转正。该操作会改动图像，需可用的视觉服务。</td></tr>
+</tbody></table>
+<h3>整卷只识别原文</h3>
+<ol><li>根据需要选「当前文献」「当前文件夹」或「本项目未处理」。第一次尽量缩小范围，避免整项目重复识别。</li>
+<li>选「逐页视觉识别」，勾选「先测试前 10 页」，<strong>取消勾选「提取/识别原文后，自动按防限流间隔逐页精译」</strong>，再点「开始批量处理」。</li>
+<li>检查页序、跨栏、漏行、数字和图注。效果满意后取消前 10 页限制，再次确认自动精译处于关闭状态，然后处理其余材料。</li>
+<li>点「后台运行」后可从右下角查看进度。队列支持暂停和终止，已入库的结果会保留。若出现「继续上次进度」或「重试失败页」，先确认任务范围再继续。</li></ol>
+<div class="note"><b>引擎各自独立。</b> 「MinerU 批量识别」和「飞桨批量识别」使用各自选择的服务。只在本机使用 MiniCPM 时，请同时检查默认 OCR、批处理模式和自动精译开关。</div>
+</section>
+<section id="proof"><h2><span class="num">07</span>异文核校、批注与脚注</h2>
+<h3>辨认模糊字迹</h3>
+<p>先在原件工具栏选择框选工具，拖出包含疑难字和前后文的小区域。查看局部识别结果，按需「追加到本页校注」或手动改正原文。长页提示输出不完整时，也可分区处理。</p>
+<p>若需比较两份底稿，点识别按钮右侧箭头，选「换模型重识并互校…」，指定另一个已配置的模型。两次识别有差异时打开「异文核校」，点击差异词对照原件。数字、否定词、币种和姓名缩写尤其值得逐项确认。需要保留更多历史版本时，重识前先导出底稿。</p>
+<p>MiniCPM 输出文字，不生成逐字版面坐标。首次只用它识别时，原图定位可能只有大致行区。已有 MinerU 或飞桨坐标时，重识可沿用已有坐标。要使用「视觉二次精校」，需切换到支持图像理解的通用视觉模型。</p>
+<h3>划词、批注与个人笔记</h3>
+<p>选中原文或译文，可加粗、高亮、变色、添加批注，也可以「问助手」「摘入笔记」或「存为术语」。带批注的词句下方有虚线，悬停查看，点击修改或删除。标注与正文分开保存。直接校改文字请用「编辑文本」，大段改写后复查批注位置。</p>
+<h3>校准印刷页码</h3>
+<p>在「书目」中先填作者、篇名、出版信息或档案出处。可用「联网直查」补充书目，结果应与扉页和版权页核对。找到一页有清晰印刷页码的正文，填写「原书印刷页码偏移」。</p>
+<div class="example"><b>页码偏移计算</b><p>偏移量 = 原书印刷页码 − PDF 页码。例如，PDF 第 13 页对应原书第 1 页，应填 <strong>−12</strong>。</p>
+<div class="calc"><label>PDF 第<input type="number" id="pdfNo" min="1" step="1" value="13" aria-label="PDF 页码"></label><label>印刷第<input type="number" id="bookNo" min="1" step="1" value="1" aria-label="原书印刷页码"></label><output for="pdfNo bookNo" id="diff" aria-live="polite">应填 −12</output></div>
+<p class="minor">若有缺页、另编页码或罗马数字前言，单一偏移量可能不适用。引用时逐条核对。</p></div>
+<p>选中文字点「引用」，按《历史研究》或 Chicago 17th 格式生成脚注。复制前核对「引用页码」、书目信息和引文。档案没有连续印刷页码时，按馆藏规范补充全宗、盒夹号或文件编号。</p>
+</section>
+<section id="project"><h2><span class="num">08</span>项目书库与课题记忆</h2>
+<p>同一机构的译名在不同文献间容易变化。把核定的译名放在项目中，后续翻译和研读就能参考同一份记录。</p>
+<ol><li>打开「项目书库」，在「领域记忆与校勘译风指令」中写明研究时期、材料来源、译名惯例和存疑处的处理方式。MiniCPM 本机识别只负责转写文字。</li>
+<li>点「添加术语」，填写原文、标准译名和备注。阅读时也可划词「存为术语」。使用「AI 提取候选术语」后，先审查再加入，最后点「保存项目记忆」。</li>
+<li>「文献书目」支持按年月排序及复制参考文献。「实体索引」用来回查人物和机构，「笔记总览」可集中查看个人记录。检索范围可选「仅搜当前项目」或「搜全部项目」。</li></ol>
+<div class="example"><b>术语表示例</b><p><code>Department of State</code>　美国国务院</p><p class="minor">备注可写“仅用于美国联邦政府语境。指州政府机构或其他国家部门时，按上下文另译。”</p></div>
+<p>「导出记忆包」可将项目记忆和术语带到另一个项目。导入前先检查文件内容，给他人使用前删去未公开的研究笔记。完整迁移文献和扫描件请用<a href="#backup">整库备份</a>。</p>
+</section>
+<section id="export"><h2><span class="num">09</span>导出与知识同步</h2>
+<table><thead><tr><th>用途</th><th>操作</th></tr></thead><tbody>
+<tr><th>分享双语文本</th><td>「文献研读 → 导出 → 双语对照网页 (.html)」。浏览器打开后可以打印或另存 PDF。发送前检查译文、校注和来源信息。</td></tr>
+<tr><th>继续整理材料</th><td>在「导出」中选择当前文献或整项目合并的 Markdown。需要在 Excel 核查原文、译文和校注时，选「结构化表格 (.csv)」。</td></tr>
+<tr><th>写作与书目管理</th><td>在「知识同步」中点「复制 Word 格式」粘贴到文稿，或导出 BibTeX、RIS，供 Zotero 等文献管理软件导入。</td></tr></tbody></table>
+<h3>将文献送入 Obsidian</h3>
+<ol><li>打开「知识同步」，填写 Obsidian Vault 的本地绝对路径，指定存放子文件夹和附件目录，选择双语排版方式，点「保存配置」。</li>
+<li>先用「阅读预览」检查一篇短文献，点「同步当前文献」。需要原图时再勾选复制原件。长书可勾选「仅同步含个人笔记/摘录的页面」。</li>
+<li>核对生成的笔记、页码、批注和附件。确认后可点「同步整项目 + 总览 MOC」，生成研究总览。再次同步前，建议将自己撰写的内容放在自动生成的段落之外，并先备份重要笔记。</li></ol>
+<p class="minor">Markdown 可保留加粗、高亮和批注等标记。若 Vault 启用了云同步，写入其中的文字和附件也可能随之上传。</p>
+</section>
+<section id="backup"><h2><span class="num">10</span>备份、迁移与版本更新</h2>
+<p class="path">平台设置 → 常规与升级 → 数据存储与一键升级</p>
+<p>文献数据与程序分开存放。原版默认使用 <code>DocuLab_Data</code>，厦大版另用 <code>DocuLab_XMU_Data</code>。若已更改目录，请点「打开数据目录」查看当前实际位置。</p>
+<table class="os"><thead><tr><th>默认位置</th><th>Mac</th><th>Windows</th></tr></thead><tbody>
+<tr><th>文献和原件</th><td data-os="Mac"><code>~/Documents/DocuLab_XMU_Data</code></td><td data-os="Windows"><code>%USERPROFILE%\Documents\DocuLab_XMU_Data</code></td></tr>
+<tr><th>配置和密钥</th><td data-os="Mac"><code>~/Library/Application Support/DocuLab-XMU</code></td><td data-os="Windows"><code>%LOCALAPPDATA%\DocuLab-XMU</code></td></tr></tbody></table>
+<div class="warn"><b>保护个人密钥。</b> 厦大密钥单独保存在配置目录下的明文文件 <code>xmu.key</code> 中，界面只显示掩码。整库备份不包含这个文件，但可能含有其他服务商的配置和个人资料。分发软件时请使用原始分享包，勿发送个人目录或数据库。</div>
+<h3>做一次能恢复原件的备份</h3>
+<p>点左下角的下载图标「一键备份本地数据库 (.zip)」。弹窗中点<strong>「确定」</strong>会打包数据库和已导入的扫描件。点<strong>「取消」</strong>也会下载备份，但只包含数据库。换电脑前请选「确定」，解压检查 <code>data/doculab.db</code> 及原件所在的 <code>data/uploads</code>。</p>
+<h3>按目的选择操作</h3>
+<ul><li><b>更换存储盘。</b>先备份，点「更改目录（换盘 / 迁移）」。选择空目录，程序会把现有库迁过去。若目标已有数据库，会接入该库。</li>
+<li><b>换电脑或从完整备份恢复。</b>在新电脑解压对应平台的厦大版。将完整备份解压到长期保存的位置，用「更改目录」选中直接包含 <code>doculab.db</code> 的 <code>data</code> 文件夹。核对文献数、原图和笔记，再单独绑定厦大密钥。</li>
+<li><b>从原版复制资料。</b>退出原版，把原版数据目录完整复制一份，给副本换一个独立名称，再在厦大版中用「更改目录」选择副本。不要让两个版本同时写入同一份数据库。</li>
+<li><b>导入 3.6.0 旧版。</b>先做完整备份，再点「导入旧版数据 (3.6.0)」，选旧版文件夹或其中的 <code>data</code>。这会用旧库替换当前数据库，两个项目库不会自动合并。</li></ul>
+<p><strong>更新厦大版</strong>时，先完整备份并退出，再把新版厦大专用包解压到新目录，启动后检查数据。请勿用原版安装包或上游升级 ZIP 覆盖厦大版，以免丢失专用功能。</p>
+</section>
+<section id="faq"><h2><span class="num">11</span>常见问题与快捷键</h2>
+<details open><summary>为什么没有出现首次设置窗口？</summary><p>已绑定厦大密钥，或已保存过两项模型选择，启动时就会跳过。进入「平台设置 → 模型服务」改选模型，点「设为识别」或「设为翻译」。也可以使用左下角的模型快捷选择器。</p></details>
+<details><summary>厦大模型无法连接，但本机识别正常，怎么办？</summary><p>先检查能否从当前网络打开南强智枢。若能打开，再核对密钥、个人模型权限和模型 ID。厦大接口按固定地址直连。拉取列表失败时可用已知模型直接测试。校外可先保存原文，稍后再翻译。</p></details>
+<details><summary>为什么点击识别后只有原文，没有译文？</summary><p>确认翻译模型已启用、密钥可用，且选择的是「一键识别并翻译」。若只选择识别、翻译服务尚未配置或翻译调用失败，MiniCPM 仍可留下识别原文。修复配置后点「精译 / 重译」。</p></details>
+<details><summary>Windows 首次识别等了很久，需要手动安装 Python 吗？</summary><p>不用。查看终端是否仍在下载或安装。若失败，确认磁盘空间和网络，尤其是对 PyPI 的访问，使用 CUDA 时还需访问 PyTorch 下载站。重新点「测试本机识别并保存」。若提示缺少运行库 DLL，可检查 Microsoft Visual C++ x64 运行库。没有网络时可使用<a href="#offline">离线 CPU 包</a>。</p></details>
+<details><summary>识别很慢、内存不足，或整页文字没有识别完怎么办？</summary><p>先用内置样图确认设备。关闭占用内存较大的其他程序，必要时改为「仅 CPU」。特别长的报纸、表格或手稿可以按栏框选，逐块核对。若需要复杂版面结构，另试已配置的 MinerU 或飞桨。</p></details>
+<details><summary>Mac 首次打开时被系统拦截怎么办？</summary><p>请查看<a href="#mac-open">「隐私与安全」中的操作步骤和注意事项</a>。</p></details>
+<details><summary>双击后没打开浏览器，或者终端提示文件缺失怎么办？</summary><p>先确认已完整解压且没有单独移动启动文件。终端已显示访问地址时，直接复制到浏览器打开。如系统拦截运行，请先核验文件来源，遵循所在单位的设备管理要求。</p></details>
+<details><summary>怎样调整界面和网络设置？</summary><p>左下角可选蓝、绿、杏、墨四种主题，或在「标准玻璃」与「静谧实底」之间切换。阅读时点「专注」可收起侧栏。「平台设置 → 常规与升级」可更改名称、头像和一般服务的网络代理。厦大专用接口使用直连。</p></details>
+<h3>研读时常用的快捷键</h3>
+<table class="os"><thead><tr><th>操作</th><th>Mac</th><th>Windows</th></tr></thead><tbody>
+<tr><th>保存当前编辑</th><td data-os="Mac">⌘ + S</td><td data-os="Windows">Ctrl + S</td></tr>
+<tr><th>文献内检索</th><td data-os="Mac">⌘ + F</td><td data-os="Windows">Ctrl + F</td></tr>
+<tr><th>下一处 / 上一处</th><td data-os="Mac">在检索框按 Return / Shift + Return</td><td data-os="Windows">在检索框按 Enter / Shift + Enter</td></tr>
+<tr><th>退出专注或框选</th><td data-os="Mac">Esc</td><td data-os="Windows">Esc</td></tr>
+<tr><th>结束本地程序</th><td data-os="Mac">在终端按 Control + C</td><td data-os="Windows">在终端按 Ctrl + C</td></tr>
+</tbody></table>
+<p class="minor">要检索全部文献，打开「项目书库」并选「搜全部项目」。本说明页可用浏览器自带的查找功能搜索关键词。</p>
+</section>
+<footer><div><p><strong>史师傅厨房 · 厦大专用版</strong>　3.9.0-XMU.3</p>
+<p>依据 Devin Shi 开发的 DocuLab v3.9.0《安装与使用说明书》、原版 README 及厦大版程序整理。界面与功能以本版为准。2026 年 12 月 18 日。</p>
+<p>AI 识别与翻译结果仅供研究辅助。用于发表前，请逐条对照原件、影印本或权威版本。</p></div><a href="#top">回到顶部 ↑</a></footer>
+</article></main></div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const choices = [...document.querySelectorAll('.choices button')];
+  const instructions = [$('advice').textContent,
+  '选「现在绑定」，把个人 API Key 粘贴到程序窗口，点「测试并保存」。测试成功后即可进入工作台。',
+  '选「现在绑定」，填入已有的个人 API Key，点「仅保存并进入」。回校后在「平台设置 → 模型服务」测试连接。'];
+  choices.forEach((b,i)=>b.addEventListener('click',()=>{
+    choices.forEach(el=>el.setAttribute('aria-pressed',String(el===b)));
+    $('advice').textContent=instructions[i];
+  }));
+  function calc(){
+    const a=$('pdfNo').valueAsNumber,b=$('bookNo').valueAsNumber;
+    $('diff').textContent = [a,b].every(v=>Number.isSafeInteger(v)&&v>0) ? '应填 '+String(b-a).replace('-','−') : '请输入两个正整数';
+  }
+  ['pdfNo','bookNo'].forEach(id=>$(id).addEventListener('input',calc));
+  const sections=[...document.querySelectorAll('section')], links=[...document.querySelectorAll('nav a')];
+  let current=-1, ticking=false;
+  function highlight(){
+    let idx=0;
+    sections.forEach((s,i)=>{if(s.getBoundingClientRect().top<=135)idx=i});
+    if(window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-2)idx=sections.length-1;
+    if(current!==idx){if(current>=0)links[current].removeAttribute('aria-current');links[idx].setAttribute('aria-current','location');current=idx}
+    ticking=false;
+  }
+  window.addEventListener('scroll',()=>{if(!ticking){ticking=true;requestAnimationFrame(highlight)}},{passive:true});
+  highlight();
+  let closed=[];
+  window.addEventListener('beforeprint',()=>{closed=[...document.querySelectorAll('details:not([open])')];closed.forEach(d=>d.open=true)});
+  window.addEventListener('afterprint',()=>{closed.forEach(d=>d.open=false);closed=[]});
+  $('print').addEventListener('click',()=>window.print());
+})();
+</script>
+</body></html>
