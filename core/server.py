@@ -20,7 +20,7 @@ from typing import Any, Dict, Optional, Tuple
 from core import citation_formatter, llm_client, obsidian_exporter, storage, updater
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "3.9.0"
+APP_VERSION = "3.9.1"
 RELEASE_DATE = "2026-12-16"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}

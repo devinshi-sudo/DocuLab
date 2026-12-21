@@ -3648,3 +3648,16 @@ body[data-theme="dark"] .ann-hover-bubble::before {
   align-items: center;
   gap: 6px;
 }
+
+/* v3.9.1 In-document search match highlight inside .seg-rich-view */
+mark.doc-search-hit {
+  background: rgba(245, 158, 11, 0.42);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+  box-shadow: 0 0 0 1.5px rgba(217, 119, 6, 0.55);
+}
+[data-theme="dark"] mark.doc-search-hit {
+  background: rgba(251, 191, 36, 0.34);
+  box-shadow: 0 0 0 1.5px rgba(251, 191, 36, 0.6);
+}

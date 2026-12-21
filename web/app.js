@@ -4587,21 +4587,9 @@ function bindEvents() {
     });
   }
 
-  // Silent 2-second debounced auto-save for original, translation, page notes & metadata
-  let _autoSaveTimer = null;
+  // Silent 2-second debounced auto-save (unified with scheduleAutoSaveV36 to avoid duplicate saves)
   const scheduleAutoSave = () => {
-    if (!state.currentDoc) return;
-    const badge = $("#autoSaveBadge");
-    if (badge) { badge.textContent = "保存中..."; badge.classList.remove("hidden"); }
-    if (_autoSaveTimer) clearTimeout(_autoSaveTimer);
-    _autoSaveTimer = setTimeout(async () => {
-      try {
-        await saveCurrentDocument(true);
-        if (badge) { badge.textContent = "✓ 已自动保存"; badge.classList.remove("hidden"); }
-      } catch (_) {
-        if (badge) badge.textContent = "";
-      }
-    }, 2000);
+    scheduleAutoSaveV36();
   };
 
   // Global scholarly keyboard shortcuts (Cmd/Ctrl+S save, Alt+Left/Right flip page or folder image, Esc close)
@@ -6511,6 +6499,7 @@ function runDocSearch(query) {
   v35State.docSearchMatches = [];
   v35State.docSearchIdx = 0;
   if (!q || !state.currentDoc) {
+    clearRichSearchHighlights();
     if (countEl) countEl.textContent = "";
     return;
   }
@@ -6530,15 +6519,75 @@ function runDocSearch(query) {
     });
   });
   if (!v35State.docSearchMatches.length) {
+    clearRichSearchHighlights();
     if (countEl) countEl.textContent = "0 / 0";
     return;
   }
   jumpToDocSearchMatch(0);
 }
 
+function clearRichSearchHighlights() {
+  const marks = $$("#segmentsContainer mark.doc-search-hit");
+  marks.forEach((mk) => {
+    const parent = mk.parentNode;
+    if (!parent) return;
+    while (mk.firstChild) parent.insertBefore(mk.firstChild, mk);
+    parent.removeChild(mk);
+    parent.normalize();
+  });
+}
+
+function highlightRichViewMatch(richEl, startOffset, endOffset) {
+  if (!richEl || endOffset <= startOffset) return false;
+  const walker = document.createTreeWalker(richEl, NodeFilter.SHOW_TEXT, null);
+  let pos = 0;
+  const slices = [];
+  let node;
+  while ((node = walker.nextNode())) {
+    const len = node.nodeValue ? node.nodeValue.length : 0;
+    const nodeStart = pos;
+    const nodeEnd = pos + len;
+    if (nodeEnd > startOffset && nodeStart < endOffset && len > 0) {
+      slices.push({
+        node,
+        s: Math.max(0, startOffset - nodeStart),
+        e: Math.min(len, endOffset - nodeStart),
+      });
+    }
+    pos = nodeEnd;
+    if (pos >= endOffset) break;
+  }
+  if (!slices.length) return false;
+  let firstMark = null;
+  // Wrap in reverse order so earlier node offsets stay valid
+  for (let i = slices.length - 1; i >= 0; i--) {
+    const { node: tNode, s, e } = slices[i];
+    const range = document.createRange();
+    range.setStart(tNode, s);
+    range.setEnd(tNode, e);
+    const mk = document.createElement("mark");
+    mk.className = "doc-search-hit";
+    try {
+      range.surroundContents(mk);
+      firstMark = mk;
+    } catch (_) {
+      const frag = range.extractContents();
+      mk.appendChild(frag);
+      range.insertNode(mk);
+      firstMark = mk;
+    }
+  }
+  if (firstMark) {
+    firstMark.scrollIntoView({ behavior: "smooth", block: "center" });
+    return true;
+  }
+  return false;
+}
+
 async function jumpToDocSearchMatch(idx) {
   const list = v35State.docSearchMatches;
   const countEl = $("#docSearchCount");
+  clearRichSearchHighlights();
   if (!list.length) {
     if (countEl) countEl.textContent = "0 / 0";
     return;
@@ -6551,10 +6600,20 @@ async function jumpToDocSearchMatch(idx) {
     await switchToSegment(m.segIdx, { syncPdf: true });
   }
   setTimeout(() => {
+    clearRichSearchHighlights();
+    if (m.field === "original" || m.field === "translation") {
+      const colSel = m.field === "original" ? ".seg-col-orig" : ".seg-col-trans";
+      const col = $(`#segmentsContainer ${colSel}`);
+      const richEl = col && col.querySelector(".seg-rich-view");
+      if (richEl && !richEl.classList.contains("hidden")) {
+        if (highlightRichViewMatch(richEl, m.start, m.end)) return;
+      }
+      const ta = col && col.querySelector("textarea");
+      if (ta && !ta.classList.contains("hidden")) scrollTextareaToMatch(ta, m.start, m.end);
+      return;
+    }
     let ta = null;
-    if (m.field === "original") ta = $("#segmentsContainer textarea.seg-orig");
-    else if (m.field === "translation") ta = $("#segmentsContainer textarea.seg-trans");
-    else if (m.field === "note") ta = $("#activeSegNoteInput");
+    if (m.field === "note") ta = $("#activeSegNoteInput");
     else if (m.field === "user_note") ta = $("#docNotesInput");
     if (ta) scrollTextareaToMatch(ta, m.start, m.end);
   }, 40);
@@ -6572,6 +6631,7 @@ function openDocSearchBar() {
 function closeDocSearchBar() {
   const bar = $("#docSearchBar");
   if (bar) bar.classList.add("hidden");
+  clearRichSearchHighlights();
   v35State.docSearchMatches = [];
   if ($("#docSearchCount")) $("#docSearchCount").textContent = "";
 }
@@ -7490,30 +7550,35 @@ function initV36Features() {
   const segWrap = $("#segmentsContainer");
   if (segWrap) {
     segWrap.addEventListener("scroll", (e) => {
-      const ta = e.target;
-      if (!ta || ta.tagName !== "TEXTAREA" || _syncScrollLock) return;
+      const el = e.target;
+      if (!el || _syncScrollLock) return;
+      const isRich = el.classList && el.classList.contains("seg-rich-view");
+      const isTa = el.tagName === "TEXTAREA";
+      if (!isRich && !isTa) return;
       if (!segWrap.classList.contains("mode-side")) return;
-      const card = ta.closest(".segment-card");
+      const card = el.closest(".segment-card");
       if (!card) return;
-      const origTa = card.querySelector(".seg-col-orig textarea");
-      const transTa = card.querySelector(".seg-col-trans textarea");
-      if (!origTa || !transTa || (ta !== origTa && ta !== transTa)) return;
-      const other = ta === origTa ? transTa : origTa;
-      const maxSelf = ta.scrollHeight - ta.clientHeight;
+      const origCol = card.querySelector(".seg-col-orig");
+      const transCol = card.querySelector(".seg-col-trans");
+      if (!origCol || !transCol) return;
+      const inOrig = origCol.contains(el);
+      const inTrans = transCol.contains(el);
+      if (!inOrig && !inTrans) return;
+      const otherCol = inOrig ? transCol : origCol;
+      const otherRich = otherCol.querySelector(".seg-rich-view");
+      const otherTa = otherCol.querySelector("textarea");
+      const other = (otherRich && !otherRich.classList.contains("hidden")) ? otherRich : otherTa;
+      if (!other || other === el) return;
+      const maxSelf = el.scrollHeight - el.clientHeight;
       const maxOther = other.scrollHeight - other.clientHeight;
       if (maxSelf <= 0 || maxOther <= 0) return;
       _syncScrollLock = true;
-      other.scrollTop = Math.round((ta.scrollTop / maxSelf) * maxOther);
+      other.scrollTop = Math.round((el.scrollTop / maxSelf) * maxOther);
       requestAnimationFrame(() => { _syncScrollLock = false; });
     }, true);
 
-    // 5. Auto-save on edit (2s debounce)
-    segWrap.addEventListener("input", (e) => {
-      if (e.target && e.target.tagName === "TEXTAREA") scheduleAutoSaveV36();
-    });
+    // 5. Auto-save on edit is unified via scheduleAutoSave -> scheduleAutoSaveV36 above
   }
-  if ($("#docNotesInput")) $("#docNotesInput").addEventListener("input", scheduleAutoSaveV36);
-  if ($("#activeSegNoteInput")) $("#activeSegNoteInput").addEventListener("input", scheduleAutoSaveV36);
 
   // 6. Undo translation button
   if ($("#btnUndoTranslation")) {
@@ -7665,8 +7730,8 @@ function initV36Features() {
       if ($("#btnStartBatch")) $("#btnStartBatch").click();
     });
   }
-  if ($("#btnBatchProcess")) {
-    $("#btnBatchProcess").addEventListener("click", () => setTimeout(showResumeIfNeeded, 50));
+  if ($("#btnOpenBatch")) {
+    $("#btnOpenBatch").addEventListener("click", () => setTimeout(showResumeIfNeeded, 50));
   }
 
   // 12. Global deep-reading shortcuts (Cmd/Ctrl+S, Cmd/Ctrl+Shift+F, Esc)

@@ -266,14 +266,34 @@ def _seg_markers(
     return ref_hash, content_hash
 
 
-def _filter_segments_for_sync(segments: List[Dict[str, Any]], notes_only: bool = False) -> List[Tuple[int, Dict[str, Any]]]:
-    """Return list of (1-based original index, seg) filtered by notes_only when enabled."""
+def _filter_segments_for_sync(
+    segments: List[Dict[str, Any]],
+    notes_only: bool = False,
+    annotations: Optional[List[Dict[str, Any]]] = None,
+) -> List[Tuple[int, Dict[str, Any]]]:
+    """Return list of (1-based original index, seg) filtered by notes_only when enabled.
+
+    When notes_only=True, keeps any page that has either a personal user_note OR
+    at least one v3.9.0 text annotation (highlight, text color, bold, or Word-style comment).
+    """
+    ann_seg_ids = set()
+    for a in (annotations or []):
+        if not isinstance(a, dict):
+            continue
+        if a.get("is_bold") or (a.get("highlight_color") or "").strip() or (a.get("text_color") or "").strip() or (a.get("comment") or "").strip():
+            sid = str(a.get("segment_id") or "").strip()
+            if sid:
+                ann_seg_ids.add(sid)
     out: List[Tuple[int, Dict[str, Any]]] = []
     for idx, seg in enumerate(segments or [], 1):
         if not isinstance(seg, dict):
             continue
-        if notes_only and not (seg.get("user_note") or "").strip():
-            continue
+        if notes_only:
+            has_user_note = bool((seg.get("user_note") or "").strip())
+            seg_id = str(seg.get("id") or f"page_{idx}")
+            has_ann = seg_id in ann_seg_ids
+            if not (has_user_note or has_ann):
+                continue
         out.append((idx, seg))
     return out
 
@@ -450,7 +470,7 @@ def generate_obsidian_markdown(
     doc_id = str(doc.get("id") or "doc")
 
     all_segments = doc.get("segments") or []
-    selected_segments = _filter_segments_for_sync(all_segments, notes_only=notes_only)
+    selected_segments = _filter_segments_for_sync(all_segments, notes_only=notes_only, annotations=doc.get("annotations"))
 
     meta_row1 = [
         f"**项目**：{(project or {}).get('name', '默认项目')}",
@@ -659,7 +679,7 @@ def write_to_obsidian_vault(
 
 
     all_segments = doc.get("segments") or []
-    selected_segments = _filter_segments_for_sync(all_segments, notes_only=notes_only)
+    selected_segments = _filter_segments_for_sync(all_segments, notes_only=notes_only, annotations=doc.get("annotations"))
     should_copy_img = copy_image and (not notes_only or len(selected_segments) > 0)
 
     if should_copy_img and doc.get("file_path") and os.path.exists(doc["file_path"]):
@@ -684,7 +704,7 @@ def write_to_obsidian_vault(
     obsidian_uri = f"obsidian://open?vault={urllib.parse.quote(vault.name)}&file={urllib.parse.quote(rel_note)}"
 
     all_segments = doc.get("segments") or []
-    selected_segments = _filter_segments_for_sync(all_segments, notes_only=notes_only)
+    selected_segments = _filter_segments_for_sync(all_segments, notes_only=notes_only, annotations=doc.get("annotations"))
 
     if (not append_mode) or (not note_path.exists()):
         md_content = generate_obsidian_markdown(
