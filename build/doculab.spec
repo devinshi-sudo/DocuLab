@@ -87,6 +87,7 @@ if sys.platform == "darwin":
             "CFBundleVersion": APP_VER,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
+            "LSUIElement": True,
             "NSDocumentsFolderUsageDescription": "史师傅厨房需要读写「文稿/DocuLab_Data」文件夹，用于安全保存您的历史文献数据库与扫描原件。",
         },
     )

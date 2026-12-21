@@ -144,6 +144,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
     parser.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
     parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开浏览器")
+    parser.add_argument("--server-daemon", action="store_true", help="内部参数：以常驻后台服务模式运行")
     args, _unknown = parser.parse_known_args()
 
     existing = _check_existing(args.host, args.port)
@@ -163,6 +164,43 @@ def main() -> None:
             time.sleep(0.15)
             if _check_existing(args.host, args.port) is None:
                 break
+
+    # macOS 原生 .app 封装版：前台外壳负责拉起独立后台服务并唤醒浏览器后立刻退出，
+    # 彻底避免 macOS 无 Cocoa 事件循环导致再次点击 Dock 图标时一直跳动、无响应的问题。
+    if sys.platform == "darwin" and getattr(sys, "frozen", False) and not args.server_daemon:
+        cmd = [
+            sys.executable,
+            "--server-daemon",
+            "--host",
+            args.host,
+            "--port",
+            str(args.port),
+            "--no-browser",
+        ]
+        subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+        launched_url = f"http://{args.host}:{args.port}"
+        deadline = time.time() + 6.0
+        while time.time() < deadline:
+            found_port = None
+            for p in range(args.port, args.port + 10):
+                info = _check_existing(args.host, p)
+                if info and info.get("app") == "DocuLab":
+                    found_port = p
+                    break
+            if found_port is not None:
+                launched_url = f"http://{args.host}:{found_port}"
+                break
+            time.sleep(0.15)
+        if not args.no_browser:
+            webbrowser.open(launched_url)
+        return
 
     httpd, port = _create_server_with_fallback(args.host, args.port)
     url = f"http://{args.host}:{port}"
