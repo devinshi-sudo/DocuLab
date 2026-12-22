@@ -22,17 +22,192 @@ def _is_cjk(text: str) -> bool:
     return bool(re.search(r"[\u4e00-\u9fff]", text or ""))
 
 
+_WESTERN_PARTICLES = {
+    "von", "van", "de", "del", "della", "di", "da", "du", "la", "le", "les",
+    "des", "den", "der", "ter", "ten", "st.", "st", "el", "al", "bin", "ibn",
+}
+_WESTERN_SUFFIXES = {"jr.", "jr", "sr.", "sr", "ii", "iii", "iv", "v", "phd", "md"}
+
+
+def is_chinese_bib(bib: Dict[str, Any]) -> bool:
+    """Detect whether a bibliography entry is a Chinese-language publication."""
+    if not isinstance(bib, dict):
+        return False
+    fields = (
+        bib.get("title"),
+        bib.get("container_title"),
+        bib.get("journal"),
+        bib.get("publisher"),
+        bib.get("authors"),
+        bib.get("author"),
+        bib.get("archive_ref"),
+        bib.get("archive_info"),
+    )
+    sample = " ".join(_clean(x) for x in fields if _clean(x))
+    return _is_cjk(sample)
+
+
+def _strip_editor_role(raw: str) -> Tuple[str, bool]:
+    s = _clean(raw)
+    if not s:
+        return "", False
+    is_ed = False
+    if re.search(r"(?:^|\b)edited\s+by\s+", s, flags=re.I):
+        s = re.sub(r"(?:^|\b)edited\s+by\s+", "", s, flags=re.I).strip()
+        is_ed = True
+    if re.search(r"(?:,\s*|\s+)\(?eds?\.?\)?\s*$", s, flags=re.I):
+        s = re.sub(r"(?:,\s*|\s+)\(?eds?\.?\)?\s*$", "", s, flags=re.I).strip()
+        is_ed = True
+    return s.rstrip(",; "), is_ed
+
+
+def _parse_single_western_name(name: str) -> Tuple[str, str, str]:
+    """Return (given, family, suffix) for a Western personal name."""
+    s = _clean(name)
+    if not s or _is_cjk(s):
+        return "", s, ""
+    if "," in s:
+        parts = [p.strip() for p in s.split(",") if p.strip()]
+        if len(parts) == 2:
+            # Could be "Last, First" or "First Last, Jr."
+            if parts[1].lower() in _WESTERN_SUFFIXES:
+                g, f, _ = _parse_single_western_name(parts[0])
+                return g, f, parts[1]
+            return parts[1], parts[0], ""
+        if len(parts) >= 3:
+            return parts[1], parts[0], ", ".join(parts[2:])
+    tokens = s.split()
+    if len(tokens) == 1:
+        return "", tokens[0], ""
+    suffix = ""
+    if tokens[-1].lower() in _WESTERN_SUFFIXES and len(tokens) >= 3:
+        suffix = tokens.pop()
+    family_tokens = [tokens.pop()]
+    while len(tokens) >= 2 and tokens[-1].lower() in _WESTERN_PARTICLES:
+        family_tokens.insert(0, tokens.pop())
+    return " ".join(tokens), " ".join(family_tokens), suffix
+
+
+def _format_name_natural(name: str) -> str:
+    g, f, suf = _parse_single_western_name(name)
+    if not g:
+        return f"{f}{', ' + suf if suf else ''}"
+    return f"{g} {f}{', ' + suf if suf else ''}"
+
+
+def _format_name_inverted(name: str) -> str:
+    g, f, suf = _parse_single_western_name(name)
+    if not g:
+        return f"{f}{', ' + suf if suf else ''}"
+    return f"{f}, {g}{', ' + suf if suf else ''}"
+
+
+def _split_western_authors(raw: str) -> Tuple[List[str], bool]:
+    """Split author string into individual names + editor flag."""
+    cleaned, is_ed = _strip_editor_role(raw)
+    if not cleaned:
+        return [], is_ed
+    if _is_cjk(cleaned):
+        return [cleaned], is_ed
+    # Semicolon-separated is unambiguous
+    if ";" in cleaned:
+        items = [x.strip() for x in cleaned.split(";") if x.strip()]
+        return items, is_ed
+    # Normalize " & " / ", and " / " and "
+    if re.search(r"\s+(?:and|&)\s+", cleaned, flags=re.I):
+        parts = re.split(r",?\s+(?:and|&)\s+", cleaned, flags=re.I)
+        out: List[str] = []
+        for idx, part in enumerate(parts):
+            part = part.strip()
+            if not part:
+                continue
+            if idx == 0 and "," in part:
+                sub = [x.strip() for x in part.split(",") if x.strip()]
+                # Distinguish "Last, First" (2 chunks where 1st has 1 token) vs "A B, C D"
+                if len(sub) == 2 and len(sub[0].split()) == 1 and len(sub[1].split()) <= 2:
+                    out.append(part)
+                else:
+                    out.extend(sub)
+            else:
+                out.append(part)
+        return out, is_ed
+    if "," in cleaned:
+        sub = [x.strip() for x in cleaned.split(",") if x.strip()]
+        # Single inverted author like "Hecht, Gabrielle" or "Böhme, Gernot"
+        if len(sub) == 2 and (len(sub[0].split()) == 1 or (len(sub[0].split()) == 2 and sub[0].split()[0].lower() in _WESTERN_PARTICLES)):
+            return [cleaned], is_ed
+        # Single author with suffix like "Martin Luther King, Jr."
+        if len(sub) == 2 and sub[1].lower() in _WESTERN_SUFFIXES:
+            return [cleaned], is_ed
+        return sub, is_ed
+    return [cleaned], is_ed
+
+
+def _format_chicago_authors_bib(raw: str) -> str:
+    """Format authors strictly per Chicago Manual of Style 17th ed. (Bibliography, 14.76)."""
+    names, is_ed = _split_western_authors(raw)
+    if not names:
+        return ""
+    if _is_cjk(" ".join(names)):
+        base = "、".join(names)
+        return f"{base}，编" if is_ed else base
+    ed_suffix = (", eds." if len(names) > 1 else ", ed.") if is_ed else ""
+    if len(names) == 1:
+        return _format_name_inverted(names[0]) + ed_suffix
+    if len(names) == 2:
+        return f"{_format_name_inverted(names[0])}, and {_format_name_natural(names[1])}{ed_suffix}"
+    if len(names) <= 10:
+        first = _format_name_inverted(names[0])
+        middle = [_format_name_natural(n) for n in names[1:-1]]
+        last = _format_name_natural(names[-1])
+        return ", ".join([first] + middle) + f", and {last}{ed_suffix}"
+    # 11 or more authors: list first 7, then "et al."
+    first = _format_name_inverted(names[0])
+    rest = [_format_name_natural(n) for n in names[1:7]]
+    return ", ".join([first] + rest) + f", et al.{ed_suffix}"
+
+
+def _format_chicago_authors_note(raw: str) -> str:
+    """Format authors strictly per Chicago Manual of Style 17th ed. (Notes, 14.76)."""
+    names, is_ed = _split_western_authors(raw)
+    if not names:
+        return ""
+    if _is_cjk(" ".join(names)):
+        base = "、".join(names)
+        return f"{base}编" if is_ed else base
+    ed_suffix = (", eds." if len(names) > 1 else ", ed.") if is_ed else ""
+    if len(names) == 1:
+        return _format_name_natural(names[0]) + ed_suffix
+    if len(names) == 2:
+        return f"{_format_name_natural(names[0])} and {_format_name_natural(names[1])}{ed_suffix}"
+    if len(names) == 3:
+        return f"{_format_name_natural(names[0])}, {_format_name_natural(names[1])}, and {_format_name_natural(names[2])}{ed_suffix}"
+    # 4 or more authors in notes: first author + "et al."
+    return f"{_format_name_natural(names[0])} et al.{ed_suffix}"
+
+
 def _flip_chicago_bib_author(authors: str) -> str:
-    """Convert 'John Krige' -> 'Krige, John' for Chicago Bibliography; leave CJK or already-inverted names intact."""
-    a = _clean(authors)
-    if not a or _is_cjk(a) or "," in a:
-        return a
-    parts = a.split()
-    if len(parts) == 2:
-        return f"{parts[1]}, {parts[0]}"
-    if len(parts) >= 3 and " and " not in a.lower() and "&" not in a:
-        return f"{parts[-1]}, {' '.join(parts[:-1])}"
-    return a
+    """Backward-compatible alias to strict Chicago 17th bibliography author formatter."""
+    return _format_chicago_authors_bib(authors)
+
+
+def _format_doi_url(doi: str) -> str:
+    d = _clean(doi)
+    if not d:
+        return ""
+    if d.lower().startswith("http://") or d.lower().startswith("https://"):
+        return d
+    d = re.sub(r"^doi:\s*", "", d, flags=re.I).strip()
+    return f"https://doi.org/{d}" if d else ""
+
+
+def _end_with_period(text: str) -> str:
+    s = _clean(text)
+    if not s:
+        return ""
+    if s[-1] in ".?!":
+        return s
+    return s + "."
 
 
 def normalize_bib(raw_or_doc: Optional[Dict[str, Any]], doc: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -83,16 +258,16 @@ def normalize_bib(raw_or_doc: Optional[Dict[str, Any]], doc: Optional[Dict[str, 
 def format_lishi_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
     """Format according to 《历史研究》 footnote conventions."""
     cat = bib.get("category", "book")
-    authors = _clean(bib.get("authors"))
-    translators = _clean(bib.get("translators"))
+    authors = _clean(bib.get("authors") or bib.get("author"))
+    translators = _clean(bib.get("translators") or bib.get("translator"))
     title = _clean(bib.get("title")) or "未命名文献"
-    container = _clean(bib.get("container_title"))
+    container = _clean(bib.get("container_title") or bib.get("journal"))
     vol = _clean(bib.get("volume"))
     issue = _clean(bib.get("issue"))
     publisher = _clean(bib.get("publisher"))
     place = _clean(bib.get("place"))
     year = _clean(bib.get("year"))
-    archive_ref = _clean(bib.get("archive_ref"))
+    archive_ref = _clean(bib.get("archive_ref") or bib.get("archive_info"))
     pg = _clean(page_str)
 
     if cat == "archive":
@@ -105,7 +280,7 @@ def format_lishi_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
         if archive_ref:
             parts.append(archive_ref)
         if pg:
-            parts.append(f"第 {pg} 页")
+            parts.append(f"第{pg}页")
         return "，".join(parts) + "。"
 
     if cat == "article":
@@ -124,9 +299,9 @@ def format_lishi_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
         elif year:
             tail_parts.append(f"{year}年")
         if pg:
-            tail_parts.append(f"第 {pg} 页")
+            tail_parts.append(f"第{pg}页")
         elif bib.get("pages"):
-            tail_parts.append(f"第 {bib['pages']} 页")
+            tail_parts.append(f"第{bib['pages']}页")
         return head + body + ("，" + "，".join(tail_parts) if tail_parts else "") + "。"
 
     # Book or visual
@@ -147,7 +322,7 @@ def format_lishi_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
     if year:
         tail_parts.append(f"{year}年" if re.fullmatch(r"\d{4}", year) else year)
     if pg:
-        tail_parts.append(f"第 {pg} 页")
+        tail_parts.append(f"第{pg}页")
     return head + body + ("，" + "，".join(tail_parts) if tail_parts else "") + "。"
 
 
@@ -156,18 +331,21 @@ def format_lishi_bibliography(bib: Dict[str, Any]) -> str:
 
 
 def format_chicago_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
-    """Format according to Chicago Manual of Style 17th ed. (Notes & Bibliography)."""
+    """Format strictly according to Chicago Manual of Style 17th ed. (Notes & Bibliography — Footnote).
+    Book and journal titles are wrapped in *...* for italics.
+    """
     cat = bib.get("category", "book")
-    authors = _clean(bib.get("authors"))
-    translators = _clean(bib.get("translators"))
+    authors = _format_chicago_authors_note(bib.get("authors") or bib.get("author") or "")
+    translators = _clean(bib.get("translators") or bib.get("translator"))
     title = _clean(bib.get("title")) or "Untitled"
-    container = _clean(bib.get("container_title"))
+    container = _clean(bib.get("container_title") or bib.get("journal"))
     vol = _clean(bib.get("volume"))
     issue = _clean(bib.get("issue"))
     publisher = _clean(bib.get("publisher"))
     place = _clean(bib.get("place"))
     year = _clean(bib.get("year"))
-    archive_ref = _clean(bib.get("archive_ref"))
+    archive_ref = _clean(bib.get("archive_ref") or bib.get("archive_info"))
+    doi_url = _format_doi_url(bib.get("doi") or "")
     pg = _clean(page_str)
 
     if cat == "archive":
@@ -180,12 +358,16 @@ def format_chicago_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
         if archive_ref:
             parts.append(archive_ref)
         if pg:
-            parts.append(f"p. {pg}" if not pg.lower().startswith("p") else pg)
-        return ", ".join(parts) + "."
+            parts.append(pg)
+        return _end_with_period(", ".join(parts))
 
     if cat == "article":
         head = f"{authors}, " if authors else ""
-        s = f'{head}"{title},"'
+        if title and title[-1] in "?!":
+            q_title = f'"{title}"'
+        else:
+            q_title = f'"{title},"'
+        s = f"{head}{q_title}"
         if container:
             s += f" *{container}*"
         if vol and issue:
@@ -198,11 +380,13 @@ def format_chicago_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
             s += f" ({year})"
         if pg:
             s += f": {pg}"
-        elif bib.get("pages"):
-            s += f": {bib['pages']}"
-        return s + "."
+        elif _clean(bib.get("pages")):
+            s += f": {_clean(bib.get('pages'))}"
+        if doi_url:
+            s += f", {doi_url}"
+        return _end_with_period(s)
 
-    # Book
+    # Book or visual
     head = f"{authors}, " if authors else ""
     s = f"{head}*{title}*"
     if translators:
@@ -212,62 +396,103 @@ def format_chicago_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
         pub_bits.append(f"{place}: {publisher}")
     elif publisher:
         pub_bits.append(publisher)
+    elif place:
+        pub_bits.append(place)
     if year:
         pub_bits.append(year)
     if pub_bits:
         s += f" ({', '.join(pub_bits)})"
     if pg:
         s += f", {pg}"
-    return s + "."
+    if doi_url:
+        s += f", {doi_url}"
+    return _end_with_period(s)
 
 
 def format_chicago_bibliography(bib: Dict[str, Any]) -> str:
+    """Format strictly according to Chicago Manual of Style 17th ed. (Notes & Bibliography — Bibliography).
+    Book and journal titles are wrapped in *...* for italics.
+    """
     cat = bib.get("category", "book")
-    authors = _flip_chicago_bib_author(bib.get("authors", ""))
-    translators = _clean(bib.get("translators"))
+    authors = _format_chicago_authors_bib(bib.get("authors") or bib.get("author") or "")
+    translators = _clean(bib.get("translators") or bib.get("translator"))
     title = _clean(bib.get("title")) or "Untitled"
-    container = _clean(bib.get("container_title"))
+    container = _clean(bib.get("container_title") or bib.get("journal"))
     vol = _clean(bib.get("volume"))
     issue = _clean(bib.get("issue"))
     publisher = _clean(bib.get("publisher"))
     place = _clean(bib.get("place"))
     year = _clean(bib.get("year"))
-    archive_ref = _clean(bib.get("archive_ref"))
+    archive_ref = _clean(bib.get("archive_ref") or bib.get("archive_info"))
     pages = _clean(bib.get("pages"))
+    doi_url = _format_doi_url(bib.get("doi") or "")
 
     if cat == "archive":
-        parts = [p for p in (authors, f'"{title}."', year, archive_ref) if p]
-        return " ".join(parts).rstrip(".") + "."
+        parts = []
+        if authors:
+            parts.append(_end_with_period(authors))
+        parts.append(f'"{title}"' if title and title[-1] in "?!" else f'"{title}."')
+        if year:
+            parts.append(_end_with_period(year))
+        if archive_ref:
+            parts.append(_end_with_period(archive_ref))
+        return " ".join(parts)
 
     if cat == "article":
-        head = f"{authors}. " if authors else ""
-        s = f'{head}"{title}."'
+        head = f"{_end_with_period(authors)} " if authors else ""
+        q_title = f'"{title}"' if title and title[-1] in "?!" else f'"{title}."'
+        s = f"{head}{q_title}"
         if container:
             s += f" *{container}*"
         if vol and issue:
             s += f" {vol}, no. {issue}"
         elif vol:
             s += f" {vol}"
+        elif issue:
+            s += f" no. {issue}"
         if year:
             s += f" ({year})"
         if pages:
             s += f": {pages}"
-        return s + "."
+        s = _end_with_period(s)
+        if doi_url:
+            s += f" {doi_url}."
+        return s
 
-    head = f"{authors}. " if authors else ""
-    s = f"{head}*{title}*."
+    # Book or visual
+    head = f"{_end_with_period(authors)} " if authors else ""
+    t_part = f"*{title}*" if (title and title[-1] in "?!") else f"*{title}*."
+    s = f"{head}{t_part}"
     if translators:
-        s += f" Translated by {translators}."
+        s += f" Translated by {translators.rstrip('.')}."
     pub_bits = []
     if place and publisher:
         pub_bits.append(f"{place}: {publisher}")
     elif publisher:
         pub_bits.append(publisher)
+    elif place:
+        pub_bits.append(place)
     if year:
         pub_bits.append(year)
     if pub_bits:
         s += " " + ", ".join(pub_bits) + "."
+    if doi_url:
+        s += f" {doi_url}."
     return s
+
+
+def format_auto_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
+    """Auto-select 《历史研究》 for Chinese publications and Chicago 17th for foreign-language publications."""
+    if is_chinese_bib(bib):
+        return format_lishi_footnote(bib, page_str=page_str)
+    return format_chicago_footnote(bib, page_str=page_str)
+
+
+def format_auto_bibliography(bib: Dict[str, Any]) -> str:
+    """Auto-select 《历史研究》 for Chinese publications and Chicago 17th for foreign-language publications."""
+    if is_chinese_bib(bib):
+        return format_lishi_bibliography(bib)
+    return format_chicago_bibliography(bib)
 
 
 def lookup_web_bibliography(query: str, net_opts: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:

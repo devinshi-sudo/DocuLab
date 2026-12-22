@@ -719,6 +719,7 @@ def init_db() -> None:
                 target_lang TEXT NOT NULL DEFAULT '简体中文',
                 domain_memory TEXT NOT NULL DEFAULT '',
                 glossary_json TEXT NOT NULL DEFAULT '[]',
+                custom_folders_json TEXT NOT NULL DEFAULT '[]',
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL
             );
@@ -741,6 +742,7 @@ def init_db() -> None:
                 notes TEXT NOT NULL DEFAULT '',
                 chat_history_json TEXT NOT NULL DEFAULT '[]',
                 bib_json TEXT NOT NULL DEFAULT '{}',
+                custom_folder TEXT NOT NULL DEFAULT '',
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL,
                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -776,6 +778,11 @@ def init_db() -> None:
             conn.execute("ALTER TABLE documents ADD COLUMN bib_json TEXT NOT NULL DEFAULT '{}'")
         if "source_prompt" not in doc_cols:
             conn.execute("ALTER TABLE documents ADD COLUMN source_prompt TEXT NOT NULL DEFAULT ''")
+        if "custom_folder" not in doc_cols:
+            conn.execute("ALTER TABLE documents ADD COLUMN custom_folder TEXT NOT NULL DEFAULT ''")
+        proj_cols = {r["name"] for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
+        if "custom_folders_json" not in proj_cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN custom_folders_json TEXT NOT NULL DEFAULT '[]'")
         try:
             conn.execute("ALTER TABLE documents ADD COLUMN last_synced_at REAL DEFAULT 0")
         except Exception:
@@ -1098,6 +1105,11 @@ def list_projects() -> List[Dict[str, Any]]:
         for r in rows:
             item = dict(r)
             item["glossary"] = json.loads(item.pop("glossary_json") or "[]")
+            try:
+                cf = json.loads(item.pop("custom_folders_json", "[]") or "[]")
+                item["custom_folders"] = [str(x).strip() for x in cf if str(x).strip()] if isinstance(cf, list) else []
+            except Exception:
+                item["custom_folders"] = []
             res.append(item)
         return res
     finally:
@@ -1112,6 +1124,11 @@ def get_project(project_id: str) -> Optional[Dict[str, Any]]:
             return None
         item = dict(r)
         item["glossary"] = json.loads(item.pop("glossary_json") or "[]")
+        try:
+            cf = json.loads(item.pop("custom_folders_json", "[]") or "[]")
+            item["custom_folders"] = [str(x).strip() for x in cf if str(x).strip()] if isinstance(cf, list) else []
+        except Exception:
+            item["custom_folders"] = []
         return item
     finally:
         conn.close()
@@ -1188,6 +1205,130 @@ def delete_project(project_id: str) -> bool:
         conn.close()
 
 
+def _clean_folder_name(name: str) -> str:
+    s = str(name or "").replace("\\", "/").strip().strip("/")
+    while "//" in s:
+        s = s.replace("//", "/")
+    if s == "__ROOT__":
+        return ""
+    return s
+
+
+def _derive_filename_folder(filename: str) -> str:
+    raw = str(filename or "").replace("\\", "/").strip()
+    if not raw or "/" not in raw:
+        return ""
+    parts = [p for p in raw.split("/") if p]
+    return "/".join(parts[:-1]) if len(parts) >= 2 else ""
+
+
+def create_project_folder(project_id: str, name: str) -> Optional[Dict[str, Any]]:
+    proj = get_project(project_id)
+    if not proj:
+        return None
+    clean = _clean_folder_name(name)
+    if not clean:
+        raise ValueError("分类名称不能为空")
+    folders = list(proj.get("custom_folders") or [])
+    if clean not in folders:
+        folders.append(clean)
+    conn = get_conn()
+    try:
+        conn.execute(
+            "UPDATE projects SET custom_folders_json=?, updated_at=? WHERE id=?",
+            (json.dumps(folders, ensure_ascii=False), time.time(), project_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_project(project_id)
+
+
+def rename_project_folder(project_id: str, old_name: str, new_name: str) -> Optional[Dict[str, Any]]:
+    proj = get_project(project_id)
+    if not proj:
+        return None
+    old_clean = _clean_folder_name(old_name)
+    new_clean = _clean_folder_name(new_name)
+    if not old_clean or not new_clean:
+        raise ValueError("分类名称不能为空")
+    folders = list(proj.get("custom_folders") or [])
+    new_folders = []
+    replaced = False
+    for f in folders:
+        if f == old_clean:
+            if new_clean not in new_folders:
+                new_folders.append(new_clean)
+            replaced = True
+        else:
+            if f not in new_folders:
+                new_folders.append(f)
+    if not replaced and new_clean not in new_folders:
+        new_folders.append(new_clean)
+
+    now = time.time()
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT id, filename, custom_folder FROM documents WHERE project_id = ?",
+            (project_id,),
+        ).fetchall()
+        for r in rows:
+            cf = str(r["custom_folder"] or "").strip()
+            fn_folder = _derive_filename_folder(r["filename"])
+            eff = "" if cf == "__ROOT__" else (cf or fn_folder)
+            if eff == old_clean:
+                conn.execute(
+                    "UPDATE documents SET custom_folder=?, updated_at=? WHERE id=?",
+                    (new_clean, now, r["id"]),
+                )
+        conn.execute(
+            "UPDATE projects SET custom_folders_json=?, updated_at=? WHERE id=?",
+            (json.dumps(new_folders, ensure_ascii=False), now, project_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_project(project_id)
+
+
+def dissolve_project_folder(project_id: str, folder_name: str) -> Optional[Dict[str, Any]]:
+    proj = get_project(project_id)
+    if not proj:
+        return None
+    target = _clean_folder_name(folder_name)
+    if not target:
+        raise ValueError("分类名称不能为空")
+    folders = [f for f in (proj.get("custom_folders") or []) if f != target]
+    now = time.time()
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT id, filename, custom_folder FROM documents WHERE project_id = ?",
+            (project_id,),
+        ).fetchall()
+        for r in rows:
+            cf = str(r["custom_folder"] or "").strip()
+            fn_folder = _derive_filename_folder(r["filename"])
+            eff = "" if cf == "__ROOT__" else (cf or fn_folder)
+            if eff == target:
+                # If the document originally came from an imported folder with this name,
+                # mark __ROOT__ so it moves back to standalone without altering filename/file_relpath.
+                new_cf = "__ROOT__" if fn_folder else ""
+                conn.execute(
+                    "UPDATE documents SET custom_folder=?, updated_at=? WHERE id=?",
+                    (new_cf, now, r["id"]),
+                )
+        conn.execute(
+            "UPDATE projects SET custom_folders_json=?, updated_at=? WHERE id=?",
+            (json.dumps(folders, ensure_ascii=False), now, project_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_project(project_id)
+
+
 # ---------------- Documents ----------------
 
 def _row_to_doc(r: sqlite3.Row) -> Dict[str, Any]:
@@ -1205,6 +1346,7 @@ def _row_to_doc(r: sqlite3.Row) -> Dict[str, Any]:
     item["has_file"] = bool(resolved)
     item["last_synced_at"] = item.get("last_synced_at") or 0
     item["source_prompt"] = item.get("source_prompt") or ""
+    item["custom_folder"] = item.get("custom_folder") or ""
     return item
 
 
@@ -1495,7 +1637,7 @@ def update_document(doc_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any
             """
             UPDATE documents
             SET project_id=?, title=?, doc_type=?, source_lang=?, target_lang=?, era=?, source_citation=?,
-                segments_json=?, entities_json=?, summary=?, notes=?, chat_history_json=?, bib_json=?, source_prompt=?, updated_at=?
+                segments_json=?, entities_json=?, summary=?, notes=?, chat_history_json=?, bib_json=?, source_prompt=?, custom_folder=?, updated_at=?
             WHERE id=?
             """,
             (
@@ -1513,6 +1655,7 @@ def update_document(doc_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any
                 json.dumps(data.get("chat_history", existing["chat_history"]), ensure_ascii=False),
                 json.dumps(data.get("bib", existing.get("bib", {})), ensure_ascii=False),
                 _safe_str(data.get("source_prompt", existing.get("source_prompt", "")), ""),
+                _safe_str(data.get("custom_folder", existing.get("custom_folder", "")), ""),
                 time.time(),
                 doc_id,
             ),

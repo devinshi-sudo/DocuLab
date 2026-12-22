@@ -578,13 +578,160 @@ function renderProjectSelect() {
 
 const docPickerState = { open: false, search: "", expandedFolders: new Set() };
 
-function getDocFolderName(doc) {
+function getCurrentProjectObj() {
+  return (state.projects || []).find((p) => p.id === state.currentProjectId) || null;
+}
+
+function getDocFilenameFolder(doc) {
   if (!doc) return "";
   const raw = String(doc.filename || "").replace(/\\/g, "/").trim();
   if (!raw || !raw.includes("/")) return "";
   const parts = raw.split("/").filter(Boolean);
   if (parts.length < 2) return "";
   return parts.slice(0, -1).join("/");
+}
+
+function getDocFolderName(doc) {
+  if (!doc) return "";
+  const cf = String(doc.custom_folder || "").trim();
+  if (cf === "__ROOT__") return "";
+  if (cf) return cf;
+  return getDocFilenameFolder(doc);
+}
+
+function getAllProjectFolders() {
+  const seen = new Set();
+  const list = [];
+  const proj = getCurrentProjectObj();
+  if (proj && Array.isArray(proj.custom_folders)) {
+    for (const f of proj.custom_folders) {
+      const s = String(f || "").trim();
+      if (s && !seen.has(s)) { seen.add(s); list.push(s); }
+    }
+  }
+  for (const d of (state.documents || [])) {
+    const f = getDocFolderName(d);
+    if (f && !seen.has(f)) { seen.add(f); list.push(f); }
+  }
+  return list;
+}
+
+function syncProjectInState(updatedProj) {
+  if (!updatedProj || !updatedProj.id) return;
+  const idx = (state.projects || []).findIndex((p) => p.id === updatedProj.id);
+  if (idx >= 0) state.projects[idx] = { ...state.projects[idx], ...updatedProj };
+}
+
+async function createDocFolderInteractive() {
+  const pid = state.currentProjectId;
+  if (!pid) return toast("请先选择一个研究项目", "error");
+  const raw = window.prompt("请输入新分类名称（如：冷战科技史、核心专著、一手档案）：", "");
+  if (raw === null) return;
+  const name = raw.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+  if (!name || name === "__ROOT__") return toast("分类名称不能为空", "error");
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(pid)}/folders`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    if (res && res.project) syncProjectInState(res.project);
+    docPickerState.expandedFolders.add(name);
+    renderDocSelect();
+    toast(`已新建分类「${name}」，可将文献直接拖拽至此归类`, "success");
+    return name;
+  } catch (e) {
+    toast(`新建分类失败：${e.message}`, "error");
+    return "";
+  }
+}
+
+async function renameDocFolderInteractive(oldName) {
+  const pid = state.currentProjectId;
+  if (!pid || !oldName) return;
+  const raw = window.prompt(`重命名分类「${oldName}」为：`, oldName);
+  if (raw === null) return;
+  const newName = raw.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+  if (!newName || newName === "__ROOT__" || newName === oldName) return;
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(pid)}/folders`, {
+      method: "PUT",
+      body: JSON.stringify({ old_name: oldName, new_name: newName }),
+    });
+    if (res && res.project) syncProjectInState(res.project);
+    for (const d of (state.documents || [])) {
+      if (getDocFolderName(d) === oldName) d.custom_folder = newName;
+    }
+    if (state.currentDoc && getDocFolderName(state.currentDoc) === oldName) {
+      state.currentDoc.custom_folder = newName;
+    }
+    if (docPickerState.expandedFolders.has(oldName)) {
+      docPickerState.expandedFolders.delete(oldName);
+      docPickerState.expandedFolders.add(newName);
+    }
+    renderDocSelect();
+    toast(`已将分类「${oldName}」重命名为「${newName}」`, "success");
+  } catch (e) {
+    toast(`重命名失败：${e.message}`, "error");
+  }
+}
+
+async function dissolveDocFolderInteractive(folderName) {
+  const pid = state.currentProjectId;
+  if (!pid || !folderName) return;
+  const ok = window.confirm(`确定解散分类「${folderName}」吗？\n其中的文献不会被删除，将全部移回「书籍与单篇文献」。`);
+  if (!ok) return;
+  try {
+    const res = await api(`/api/projects/${encodeURIComponent(pid)}/folders/dissolve`, {
+      method: "POST",
+      body: JSON.stringify({ name: folderName }),
+    });
+    if (res && res.project) syncProjectInState(res.project);
+    for (const d of (state.documents || [])) {
+      if (getDocFolderName(d) === folderName) {
+        d.custom_folder = getDocFilenameFolder(d) ? "__ROOT__" : "";
+      }
+    }
+    if (state.currentDoc && getDocFolderName(state.currentDoc) === folderName) {
+      state.currentDoc.custom_folder = getDocFilenameFolder(state.currentDoc) ? "__ROOT__" : "";
+    }
+    docPickerState.expandedFolders.delete(folderName);
+    renderDocSelect();
+    toast(`已解散分类「${folderName}」，相关文献已移回「书籍与单篇文献」`, "success");
+  } catch (e) {
+    toast(`解散分类失败：${e.message}`, "error");
+  }
+}
+
+async function moveDocToFolder(docId, targetFolder) {
+  const docObj = (state.documents || []).find((d) => d.id === docId);
+  if (!docObj) return;
+  const curFolder = getDocFolderName(docObj);
+  const cleanTarget = targetFolder === "__ROOT__" ? "" : String(targetFolder || "").trim();
+  if (curFolder === cleanTarget) return;
+  const nextCustomFolder = cleanTarget
+    ? cleanTarget
+    : (getDocFilenameFolder(docObj) ? "__ROOT__" : "");
+  try {
+    const res = await api(`/api/documents/${encodeURIComponent(docId)}`, {
+      method: "PUT",
+      body: JSON.stringify({ custom_folder: nextCustomFolder }),
+    });
+    const updated = (res && res.document) || null;
+    docObj.custom_folder = updated ? (updated.custom_folder || "") : nextCustomFolder;
+    if (state.currentDoc && state.currentDoc.id === docId) {
+      state.currentDoc.custom_folder = docObj.custom_folder;
+    }
+    if (cleanTarget) docPickerState.expandedFolders.add(cleanTarget);
+    renderDocSelect();
+    toast(
+      cleanTarget
+        ? `已将「${docObj.title}」归入分类「${cleanTarget}」`
+        : `已将「${docObj.title}」移回「书籍与单篇文献」`,
+      "success"
+    );
+  } catch (e) {
+    toast(`移动文献失败：${e.message}`, "error");
+  }
 }
 
 function isDocProcessed(doc) {
@@ -630,7 +777,10 @@ function renderDocSelect() {
   const listEl = $("#docPickerList");
   if (!labelEl || !listEl) return;
 
-  if (!state.documents.length) {
+  const proj = getCurrentProjectObj();
+  const savedFolders = (proj && Array.isArray(proj.custom_folders)) ? proj.custom_folders.filter((x) => String(x || "").trim()) : [];
+
+  if (!state.documents.length && !savedFolders.length) {
     labelEl.textContent = "（当前项目暂无文献）";
     if (btnEl) btnEl.title = "当前项目暂无文献";
     listEl.innerHTML = `<div class="hint-text" style="padding:14px;text-align:center;">当前项目暂无文献，点击「导入文件」或「导入文件夹」开始</div>`;
@@ -642,12 +792,24 @@ function renderDocSelect() {
     const curFolder = getDocFolderName(cur);
     const doneMark = isDocProcessed(cur) ? " ✓" : "";
     labelEl.textContent = curFolder ? `${curFolder} / ${cur.title}${doneMark}` : `${cur.title}${doneMark}`;
-    if (btnEl) btnEl.title = `${curFolder ? `${curFolder} / ` : ""}${cur.title}（点击切换文献，右键可转移或删除）`;
+    if (btnEl) btnEl.title = `${curFolder ? `${curFolder} / ` : ""}${cur.title}（点击切换文献，支持拖拽归类，右键可归类、转移或删除）`;
+  } else {
+    labelEl.textContent = "（当前项目暂无文献）";
   }
 
   const kw = (docPickerState.search || "").trim().toLowerCase();
   const standalone = [];
   const folderMap = new Map();
+
+  // Pre-seed persistent custom folders so empty folders always stay visible across refreshes
+  for (const sf of savedFolders) {
+    const cleanSf = String(sf || "").trim();
+    if (!cleanSf) continue;
+    if (!kw || cleanSf.toLowerCase().includes(kw)) {
+      if (!folderMap.has(cleanSf)) folderMap.set(cleanSf, []);
+    }
+  }
+
   for (const d of state.documents) {
     const folder = getDocFolderName(d);
     if (kw) {
@@ -663,35 +825,49 @@ function renderDocSelect() {
   }
 
   if (!standalone.length && !folderMap.size) {
-    listEl.innerHTML = `<div class="hint-text" style="padding:14px;text-align:center;">未找到包含「${escapeHtml(docPickerState.search)}」的文献或文件夹</div>`;
+    listEl.innerHTML = `<div class="hint-text" style="padding:14px;text-align:center;">未找到包含「${escapeHtml(docPickerState.search)}」的文献或分类</div>`;
     return;
   }
 
   const renderItem = (d) => {
     const done = isDocProcessed(d);
     const activeCls = d.id === state.currentDocId ? " active" : "";
-    return `<button type="button" class="doc-picker-item${activeCls}" data-docid="${escapeHtml(d.id)}" title="${escapeHtml(d.title)}（右键可转移或删除）"><span class="doc-picker-item-title">${getDocDisplayIconSvg(d)} ${escapeHtml(d.title)}</span>${done ? `<span class="doc-picker-done">已处理</span>` : ""}</button>`;
+    return `<button type="button" class="doc-picker-item${activeCls}" draggable="true" data-docid="${escapeHtml(d.id)}" title="${escapeHtml(d.title)}（可拖拽至分类，右键可归类、转移或删除）"><span class="doc-picker-item-title">${getDocDisplayIconSvg(d)} ${escapeHtml(d.title)}</span>${done ? `<span class="doc-picker-done">已处理</span>` : ""}</button>`;
   };
 
   const htmlParts = [];
-  if (standalone.length) {
-    if (folderMap.size) htmlParts.push(`<div class="doc-picker-sec-title">书籍与单篇文献（${standalone.length}）</div>`);
-    standalone.forEach((d) => htmlParts.push(renderItem(d)));
+  if (standalone.length || folderMap.size) {
+    htmlParts.push(`<div class="doc-picker-root-zone doc-picker-drop-target" data-drop-folder="__ROOT__">`);
+    if (folderMap.size) {
+      htmlParts.push(`<div class="doc-picker-sec-title" title="可将分类中的文献拖拽回此处">书籍与单篇文献（${standalone.length}）</div>`);
+    }
+    if (standalone.length) {
+      standalone.forEach((d) => htmlParts.push(renderItem(d)));
+    } else if (folderMap.size) {
+      htmlParts.push(`<div class="doc-picker-folder-empty">可将分类中的文献拖拽回此处</div>`);
+    }
+    htmlParts.push(`</div>`);
   }
   if (folderMap.size) {
-    if (standalone.length) htmlParts.push(`<div class="doc-picker-sec-title">文件夹档案（${folderMap.size} 组）</div>`);
+    htmlParts.push(`<div class="doc-picker-sec-title">文件夹与自定义分类（${folderMap.size} 组）</div>`);
     for (const [folderName, docs] of folderMap.entries()) {
       const doneCnt = docs.filter(isDocProcessed).length;
       const isExpanded = Boolean(kw) || docPickerState.expandedFolders.has(folderName);
       htmlParts.push(`
-        <div class="doc-picker-folder-group">
-          <button type="button" class="doc-picker-folder-head" data-folder="${escapeHtml(folderName)}" title="点击展开或收起文件夹「${escapeHtml(folderName)}」">
-            <span class="doc-picker-folder-arrow">${isExpanded ? "▾" : "▸"}</span>
-            <span class="doc-picker-folder-name"><svg class="ui-ic ui-ic-xs"><use href="#ic-folder"/></svg>${escapeHtml(folderName)}</span>
-            <span class="doc-picker-folder-meta">${docs.length} 项${doneCnt ? ` · 已处理 ${doneCnt}` : ""}</span>
-          </button>
+        <div class="doc-picker-folder-group doc-picker-drop-target" data-drop-folder="${escapeHtml(folderName)}">
+          <div class="doc-picker-folder-head-wrap">
+            <button type="button" class="doc-picker-folder-head" data-folder="${escapeHtml(folderName)}" title="点击展开或收起「${escapeHtml(folderName)}」，支持直接拖入文献">
+              <span class="doc-picker-folder-arrow">${isExpanded ? "▾" : "▸"}</span>
+              <span class="doc-picker-folder-name"><svg class="ui-ic ui-ic-xs"><use href="#ic-folder"/></svg>${escapeHtml(folderName)}</span>
+              <span class="doc-picker-folder-meta">${docs.length} 项${doneCnt ? ` · 已处理 ${doneCnt}` : ""}</span>
+            </button>
+            <div class="doc-picker-folder-actions">
+              <button type="button" class="doc-picker-folder-act-btn btn-folder-rename" data-folder="${escapeHtml(folderName)}" title="重命名分类">✎</button>
+              <button type="button" class="doc-picker-folder-act-btn danger btn-folder-dissolve" data-folder="${escapeHtml(folderName)}" title="解散分类（文献移回书籍与单篇文献，不删除文献）">✕</button>
+            </div>
+          </div>
           <div class="doc-picker-folder-children${isExpanded ? "" : " hidden"}">
-            ${docs.map(renderItem).join("")}
+            ${docs.length ? docs.map(renderItem).join("") : `<div class="doc-picker-folder-empty">空分类，可将文献拖拽至此</div>`}
           </div>
         </div>`);
     }
@@ -3647,7 +3823,7 @@ function renderArchiveList() {
   }
 
   const f = archiveState.filter || "all";
-  const style = ($("#bibExportStyleSelect") && $("#bibExportStyleSelect").value) || "lishi";
+  const style = ($("#bibExportStyleSelect") && $("#bibExportStyleSelect").value) || "auto";
   const filtered = (archiveState.docs || []).filter((d) => {
     const cat = normalizeBibJs(d.bib, d).category;
     if (f === "notes") return d.has_notes;
@@ -3666,7 +3842,7 @@ function renderArchiveList() {
       const cat = bib.category || "archive";
       const icon = catIcons[cat] || "📜";
       const dt = d.updated_at ? new Date(d.updated_at * 1000).toLocaleDateString() : "";
-      const bibText = style === "chicago" ? formatChicagoBibliography(bib, d) : formatLishiBibliography(bib, d);
+      const bibText = formatCitationByStyle(style, "bibliography", bib, d);
       return `
       <div class="archive-item archive-doc-item" data-pid="${escapeHtml(d.project_id)}" data-docid="${escapeHtml(d.id)}">
         <div class="archive-item-top">
@@ -3677,7 +3853,7 @@ function renderArchiveList() {
             ${d.has_notes ? `<span class="match-tag">📌 含笔记</span>` : ""}
           </span>
         </div>
-        <div class="bib-entry-preview">${escapeHtml(bibText)}</div>
+        <div class="bib-entry-preview">${renderCitationMarkdownHtml(bibText)}</div>
         <div class="archive-card-actions">
           <button class="btn btn-ghost btn-xs btn-card-edit-bib" data-docid="${escapeHtml(d.id)}">✏️ 书目信息</button>
           <button class="btn btn-soft btn-xs btn-card-copy-bib" data-docid="${escapeHtml(d.id)}">📋 复制参考文献</button>
@@ -4151,8 +4327,29 @@ function bindEvents() {
       renderDocSelect();
     });
   }
+  if ($("#btnNewDocFolder")) {
+    $("#btnNewDocFolder").addEventListener("click", async (e) => {
+      e.stopPropagation();
+      await createDocFolderInteractive();
+    });
+  }
   if ($("#docPickerList")) {
-    $("#docPickerList").addEventListener("click", async (e) => {
+    const pickerListEl = $("#docPickerList");
+    let draggingDocId = null;
+
+    pickerListEl.addEventListener("click", async (e) => {
+      const renBtn = e.target.closest(".btn-folder-rename");
+      if (renBtn) {
+        e.stopPropagation();
+        await renameDocFolderInteractive(renBtn.dataset.folder || "");
+        return;
+      }
+      const disBtn = e.target.closest(".btn-folder-dissolve");
+      if (disBtn) {
+        e.stopPropagation();
+        await dissolveDocFolderInteractive(disBtn.dataset.folder || "");
+        return;
+      }
       const folderBtn = e.target.closest(".doc-picker-folder-head");
       if (folderBtn) {
         const fname = folderBtn.dataset.folder || "";
@@ -4166,6 +4363,60 @@ function bindEvents() {
         closeDocPicker();
         await selectDocument(itemBtn.dataset.docid);
       }
+    });
+
+    pickerListEl.addEventListener("dragstart", (e) => {
+      const item = e.target.closest(".doc-picker-item");
+      if (!item || !item.dataset.docid) return;
+      draggingDocId = item.dataset.docid;
+      item.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", draggingDocId);
+      }
+    });
+
+    pickerListEl.addEventListener("dragend", () => {
+      draggingDocId = null;
+      pickerListEl.querySelectorAll(".dragging, .drag-over").forEach((el) => {
+        el.classList.remove("dragging");
+        el.classList.remove("drag-over");
+      });
+    });
+
+    pickerListEl.addEventListener("dragover", (e) => {
+      if (!draggingDocId) return;
+      const target = e.target.closest(".doc-picker-drop-target");
+      if (!target) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      pickerListEl.querySelectorAll(".doc-picker-drop-target.drag-over").forEach((el) => {
+        if (el !== target) el.classList.remove("drag-over");
+      });
+      target.classList.add("drag-over");
+    });
+
+    pickerListEl.addEventListener("dragleave", (e) => {
+      const target = e.target.closest(".doc-picker-drop-target");
+      if (!target) return;
+      if (!target.contains(e.relatedTarget)) {
+        target.classList.remove("drag-over");
+      }
+    });
+
+    pickerListEl.addEventListener("drop", async (e) => {
+      const target = e.target.closest(".doc-picker-drop-target");
+      const docId = draggingDocId || (e.dataTransfer && e.dataTransfer.getData("text/plain"));
+      pickerListEl.querySelectorAll(".dragging, .drag-over").forEach((el) => {
+        el.classList.remove("dragging");
+        el.classList.remove("drag-over");
+      });
+      draggingDocId = null;
+      if (!target || !docId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const destFolder = target.dataset.dropFolder || "__ROOT__";
+      await moveDocToFolder(docId, destFolder);
     });
   }
   document.addEventListener("click", () => { if (docPickerState.open) closeDocPicker(); });
@@ -4400,7 +4651,18 @@ function bindEvents() {
     const menu = $("#modelCtxMenu");
     if (!menu || !docObj) return;
     e.preventDefault();
+    const curF = getDocFolderName(docObj);
+    const allFolders = getAllProjectFolders();
+    const folderBtns = allFolders
+      .filter((f) => f !== curF)
+      .slice(0, 10)
+      .map((f) => `<button class="ctx-menu-item" data-act="to-folder" data-folder="${escapeHtml(f)}">📁 归入「${escapeHtml(f)}」</button>`)
+      .join("");
     menu.innerHTML = `
+      ${curF ? `<button class="ctx-menu-item" data-act="to-folder" data-folder="__ROOT__">↩️ 移出分类（回到书籍与单篇文献）</button>` : ""}
+      ${folderBtns}
+      <button class="ctx-menu-item" data-act="new-folder-move">➕ 新建分类并归入...</button>
+      <div class="ctx-menu-sep"></div>
       <button class="ctx-menu-item" data-act="move">📂 转移到其他项目...</button>
       <div class="ctx-menu-sep"></div>
       <button class="ctx-menu-item danger" data-act="del">🗑️ 删除「${escapeHtml(docObj.title)}」...</button>
@@ -4410,12 +4672,17 @@ function bindEvents() {
     const y = Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 10);
     menu.style.left = `${Math.max(8, x)}px`;
     menu.style.top = `${Math.max(8, y)}px`;
-    menu.onclick = (ev) => {
+    menu.onclick = async (ev) => {
       const btn = ev.target.closest(".ctx-menu-item");
       if (!btn) return;
       ev.stopPropagation();
       menu.classList.add("hidden");
-      if (btn.dataset.act === "move") openMoveDocModal(docObj);
+      if (btn.dataset.act === "to-folder") {
+        await moveDocToFolder(docObj.id, btn.dataset.folder || "__ROOT__");
+      } else if (btn.dataset.act === "new-folder-move") {
+        const fname = await createDocFolderInteractive();
+        if (fname) await moveDocToFolder(docObj.id, fname);
+      } else if (btn.dataset.act === "move") openMoveDocModal(docObj);
       else if (btn.dataset.act === "del") openDeleteDocModal(docObj);
     };
   }
@@ -5605,6 +5872,187 @@ function hasCjkText(s) {
   return /[\u4e00-\u9fff]/.test(String(s || ""));
 }
 
+const WESTERN_PARTICLES_JS = new Set([
+  "von", "van", "de", "del", "della", "di", "da", "du", "la", "le", "les",
+  "des", "den", "der", "ter", "ten", "st.", "st", "el", "al", "bin", "ibn",
+]);
+const WESTERN_SUFFIXES_JS = new Set(["jr.", "jr", "sr.", "sr", "ii", "iii", "iv", "v", "phd", "md"]);
+
+function isChineseBibJs(bib, doc = null) {
+  const b = normalizeBibJs(bib, doc);
+  return hasCjkText(`${b.title} ${b.journal} ${b.publisher} ${b.author} ${b.archive_info}`);
+}
+
+function stripEditorRoleJs(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return { text: "", isEd: false };
+  let isEd = false;
+  if (/(?:^|\b)edited\s+by\s+/i.test(s)) {
+    s = s.replace(/(?:^|\b)edited\s+by\s+/i, "").trim();
+    isEd = true;
+  }
+  if (/(?:,\s*|\s+)\(?eds?\.?\)?\s*$/i.test(s)) {
+    s = s.replace(/(?:,\s*|\s+)\(?eds?\.?\)?\s*$/i, "").trim();
+    isEd = true;
+  }
+  return { text: s.replace(/[,;\s]+$/, ""), isEd };
+}
+
+function parseSingleWesternNameJs(name) {
+  const s = String(name || "").trim();
+  if (!s || hasCjkText(s)) return { given: "", family: s, suffix: "" };
+  if (s.includes(",")) {
+    const parts = s.split(",").map((x) => x.trim()).filter(Boolean);
+    if (parts.length === 2) {
+      if (WESTERN_SUFFIXES_JS.has(parts[1].toLowerCase())) {
+        const sub = parseSingleWesternNameJs(parts[0]);
+        return { given: sub.given, family: sub.family, suffix: parts[1] };
+      }
+      return { given: parts[1], family: parts[0], suffix: "" };
+    }
+    if (parts.length >= 3) {
+      return { given: parts[1], family: parts[0], suffix: parts.slice(2).join(", ") };
+    }
+  }
+  const tokens = s.split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1) return { given: "", family: tokens[0] || "", suffix: "" };
+  let suffix = "";
+  if (WESTERN_SUFFIXES_JS.has(tokens[tokens.length - 1].toLowerCase()) && tokens.length >= 3) {
+    suffix = tokens.pop();
+  }
+  const familyTokens = [tokens.pop()];
+  while (tokens.length >= 2 && WESTERN_PARTICLES_JS.has(tokens[tokens.length - 1].toLowerCase())) {
+    familyTokens.unshift(tokens.pop());
+  }
+  return { given: tokens.join(" "), family: familyTokens.join(" "), suffix };
+}
+
+function formatNameNaturalJs(name) {
+  const { given, family, suffix } = parseSingleWesternNameJs(name);
+  if (!given) return `${family}${suffix ? ", " + suffix : ""}`;
+  return `${given} ${family}${suffix ? ", " + suffix : ""}`;
+}
+
+function formatNameInvertedJs(name) {
+  const { given, family, suffix } = parseSingleWesternNameJs(name);
+  if (!given) return `${family}${suffix ? ", " + suffix : ""}`;
+  return `${family}, ${given}${suffix ? ", " + suffix : ""}`;
+}
+
+function splitWesternAuthorsJs(raw) {
+  const { text: cleaned, isEd } = stripEditorRoleJs(raw);
+  if (!cleaned) return { names: [], isEd };
+  if (hasCjkText(cleaned)) return { names: [cleaned], isEd };
+  if (cleaned.includes(";")) {
+    return { names: cleaned.split(";").map((x) => x.trim()).filter(Boolean), isEd };
+  }
+  if (/\s+(?:and|&)\s+/i.test(cleaned)) {
+    const parts = cleaned.split(/,?\s+(?:and|&)\s+/i);
+    const out = [];
+    parts.forEach((part, idx) => {
+      const pt = part.trim();
+      if (!pt) return;
+      if (idx === 0 && pt.includes(",")) {
+        const sub = pt.split(",").map((x) => x.trim()).filter(Boolean);
+        if (sub.length === 2 && sub[0].split(/\s+/).length === 1 && sub[1].split(/\s+/).length <= 2) {
+          out.push(pt);
+        } else {
+          out.push(...sub);
+        }
+      } else {
+        out.push(pt);
+      }
+    });
+    return { names: out, isEd };
+  }
+  if (cleaned.includes(",")) {
+    const sub = cleaned.split(",").map((x) => x.trim()).filter(Boolean);
+    const firstToks = sub[0] ? sub[0].split(/\s+/) : [];
+    if (sub.length === 2 && (firstToks.length === 1 || (firstToks.length === 2 && WESTERN_PARTICLES_JS.has(firstToks[0].toLowerCase())))) {
+      return { names: [cleaned], isEd };
+    }
+    if (sub.length === 2 && WESTERN_SUFFIXES_JS.has(sub[1].toLowerCase())) {
+      return { names: [cleaned], isEd };
+    }
+    return { names: sub, isEd };
+  }
+  return { names: [cleaned], isEd };
+}
+
+function formatChicagoAuthorsBibJs(raw) {
+  const { names, isEd } = splitWesternAuthorsJs(raw);
+  if (!names.length) return "";
+  if (hasCjkText(names.join(" "))) {
+    const base = names.join("、");
+    return isEd ? `${base}，编` : base;
+  }
+  const edSuffix = isEd ? (names.length > 1 ? ", eds." : ", ed.") : "";
+  if (names.length === 1) return formatNameInvertedJs(names[0]) + edSuffix;
+  if (names.length === 2) return `${formatNameInvertedJs(names[0])}, and ${formatNameNaturalJs(names[1])}${edSuffix}`;
+  if (names.length <= 10) {
+    const first = formatNameInvertedJs(names[0]);
+    const middle = names.slice(1, -1).map(formatNameNaturalJs);
+    const last = formatNameNaturalJs(names[names.length - 1]);
+    return `${[first, ...middle].join(", ")}, and ${last}${edSuffix}`;
+  }
+  const first = formatNameInvertedJs(names[0]);
+  const rest = names.slice(1, 7).map(formatNameNaturalJs);
+  return `${[first, ...rest].join(", ")}, et al.${edSuffix}`;
+}
+
+function formatChicagoAuthorsNoteJs(raw) {
+  const { names, isEd } = splitWesternAuthorsJs(raw);
+  if (!names.length) return "";
+  if (hasCjkText(names.join(" "))) {
+    const base = names.join("、");
+    return isEd ? `${base}编` : base;
+  }
+  const edSuffix = isEd ? (names.length > 1 ? ", eds." : ", ed.") : "";
+  if (names.length === 1) return formatNameNaturalJs(names[0]) + edSuffix;
+  if (names.length === 2) return `${formatNameNaturalJs(names[0])} and ${formatNameNaturalJs(names[1])}${edSuffix}`;
+  if (names.length === 3) return `${formatNameNaturalJs(names[0])}, ${formatNameNaturalJs(names[1])}, and ${formatNameNaturalJs(names[2])}${edSuffix}`;
+  return `${formatNameNaturalJs(names[0])} et al.${edSuffix}`;
+}
+
+function formatDoiUrlJs(doi) {
+  let d = String(doi || "").trim();
+  if (!d) return "";
+  if (/^https?:\/\//i.test(d)) return d;
+  d = d.replace(/^doi:\s*/i, "").trim();
+  return d ? `https://doi.org/${d}` : "";
+}
+
+function endWithPeriodJs(text) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  return /[.?!]$/.test(s) ? s : `${s}.`;
+}
+
+function renderCitationMarkdownHtml(mdText) {
+  const escaped = escapeHtml(String(mdText || ""));
+  return escaped.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+}
+
+function stripCitationMarkdown(mdText) {
+  return String(mdText || "").replace(/\*([^*]+)\*/g, "$1");
+}
+
+async function copyCitationRichText(mdText) {
+  const plain = stripCitationMarkdown(mdText);
+  const html = escapeHtml(String(mdText || "")).replace(/\*([^*]+)\*/g, "<i>$1</i>");
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.write === "function" && typeof ClipboardItem !== "undefined") {
+      const item = new ClipboardItem({
+        "text/html": new Blob([`<span>${html}</span>`], { type: "text/html" }),
+        "text/plain": new Blob([plain], { type: "text/plain" }),
+      });
+      await navigator.clipboard.write([item]);
+      return;
+    }
+  } catch (_) {}
+  await navigator.clipboard.writeText(plain);
+}
+
 function normalizeBibJs(raw, doc = null) {
   const d = (raw && typeof raw === "object") ? raw : {};
   let cat = String(d.category || "").trim().toLowerCase();
@@ -5653,19 +6101,17 @@ function formatLishiFootnote(bib, doc, page = "") {
   const b = normalizeBibJs(bib, doc);
   const cjk = hasCjkText(b.title + b.author + b.journal + b.publisher + b.archive_info);
   const p = String(page || "").trim();
-  const pStr = p ? (cjk ? `，第${p}页` : `, p. ${p}`) : "";
-  if (b.category === "book") {
+  const pStr = p ? (cjk ? `，第${p}页` : `, ${p}`) : "";
+  if (b.category === "book" || b.category === "visual") {
     if (cjk) {
       const head = b.author ? `${b.author}：` : "";
       let core = `${head}《${b.title}》`;
-      if (b.translator) core += `，${b.translator}译`;
-      const pubClean = [b.place ? `${b.place}：` : "", b.publisher, b.year ? `，${b.year}年` : ""].join("").replace(/^，/, "");
+      if (b.translator) core += `，${b.translator.endsWith("译") ? b.translator : b.translator + "译"}`;
+      const pubClean = [b.place ? `${b.place}：` : "", b.publisher, b.year ? `，${/^\d{4}$/.test(b.year) ? b.year + "年" : b.year}` : ""].join("").replace(/^，/, "");
       if (pubClean) core += `，${pubClean}`;
       return `${core}${pStr}。`;
     }
-    const pub = [b.place ? `${b.place}: ` : "", b.publisher, b.year ? `, ${b.year}` : ""].join("").replace(/^,\s*/, "");
-    const head = b.author ? `${b.author}, ` : "";
-    return `${head}${b.title}${pub ? ` (${pub})` : ""}${pStr}.`;
+    return formatChicagoFootnote(b, doc, page);
   }
   if (b.category === "article") {
     if (cjk) {
@@ -5673,18 +6119,15 @@ function formatLishiFootnote(bib, doc, page = "") {
       let core = `${head}《${b.title}》`;
       const jParts = [];
       if (b.journal) jParts.push(`《${b.journal}》`);
-      if (b.year) jParts.push(`${b.year}年`);
+      if (b.year) jParts.push(`${/^\d{4}$/.test(b.year) ? b.year + "年" : b.year}`);
+      if (b.volume) jParts.push(`第${b.volume}卷`);
       if (b.issue) jParts.push(`第${b.issue}期`);
-      else if (b.volume) jParts.push(`第${b.volume}卷`);
       if (jParts.length) core += `，${jParts.join("")}`;
-      return `${core}${pStr}。`;
+      const pg = p || b.pages;
+      if (pg) core += `，第${pg}页`;
+      return `${core}。`;
     }
-    const head = b.author ? `${b.author}, ` : "";
-    let j = b.journal || "";
-    if (b.volume) j += ` ${b.volume}`;
-    if (b.issue) j += `, no. ${b.issue}`;
-    if (b.year) j += ` (${b.year})`;
-    return `${head}"${b.title}," ${j}${pStr}.`.replace(/\s+\./g, ".");
+    return formatChicagoFootnote(b, doc, page);
   }
   const parts = [];
   if (b.author) parts.push(b.author);
@@ -5701,46 +6144,103 @@ function formatLishiBibliography(bib, doc) {
 
 function formatChicagoFootnote(bib, doc, page = "") {
   const b = normalizeBibJs(bib, doc);
+  const authors = formatChicagoAuthorsNoteJs(b.author);
+  const title = b.title || "Untitled";
+  const doiUrl = formatDoiUrlJs(b.doi);
   const p = String(page || "").trim();
-  const pStr = p ? `, ${p}` : "";
-  if (b.category === "book") {
-    const head = b.author ? `${b.author}, ` : "";
-    const tr = b.translator ? `, trans. ${b.translator}` : "";
-    const pub = [b.place ? `${b.place}: ` : "", b.publisher, b.year ? `, ${b.year}` : ""].join("").replace(/^,\s*/, "");
-    return `${head}${b.title}${tr}${pub ? ` (${pub})` : ""}${pStr}.`;
+
+  if (b.category === "archive") {
+    const parts = [authors, `"${title}"`, b.year, b.archive_info, p].filter(Boolean);
+    return endWithPeriodJs(parts.join(", "));
   }
   if (b.category === "article") {
-    const head = b.author ? `${b.author}, ` : "";
-    let j = b.journal || "";
-    if (b.volume) j += ` ${b.volume}`;
-    if (b.issue) j += `, no. ${b.issue}`;
-    if (b.year) j += ` (${b.year})`;
-    const pColon = p ? `: ${p}` : "";
-    return `${head}"${b.title}," ${j}${pColon}.`.replace(/\s+\./g, ".");
+    const head = authors ? `${authors}, ` : "";
+    const qTitle = /[?!]$/.test(title) ? `"${title}"` : `"${title},"`;
+    let s = `${head}${qTitle}`;
+    if (b.journal) s += ` *${b.journal}*`;
+    if (b.volume && b.issue) s += ` ${b.volume}, no. ${b.issue}`;
+    else if (b.volume) s += ` ${b.volume}`;
+    else if (b.issue) s += ` no. ${b.issue}`;
+    if (b.year) s += ` (${b.year})`;
+    const pg = p || b.pages;
+    if (pg) s += `: ${pg}`;
+    if (doiUrl) s += `, ${doiUrl}`;
+    return endWithPeriodJs(s);
   }
-  const parts = [b.author, b.title ? `"${b.title}"` : "", b.year, b.archive_info].filter(Boolean);
-  return `${parts.join(", ")}${pStr}.`;
+  const head = authors ? `${authors}, ` : "";
+  let s = `${head}*${title}*`;
+  if (b.translator) s += `, trans. ${b.translator}`;
+  const pubBits = [];
+  if (b.place && b.publisher) pubBits.push(`${b.place}: ${b.publisher}`);
+  else if (b.publisher) pubBits.push(b.publisher);
+  else if (b.place) pubBits.push(b.place);
+  if (b.year) pubBits.push(b.year);
+  if (pubBits.length) s += ` (${pubBits.join(", ")})`;
+  if (p) s += `, ${p}`;
+  if (doiUrl) s += `, ${doiUrl}`;
+  return endWithPeriodJs(s);
 }
 
 function formatChicagoBibliography(bib, doc) {
   const b = normalizeBibJs(bib, doc);
-  if (b.category === "book") {
-    const head = b.author ? `${b.author}. ` : "";
-    const tr = b.translator ? ` Translated by ${b.translator}.` : "";
-    const pub = [b.place ? `${b.place}: ` : "", b.publisher, b.year ? `, ${b.year}` : ""].join("").replace(/^,\s*/, "");
-    return `${head}${b.title}.${tr}${pub ? ` ${pub}.` : ""}`.replace(/\.\./g, ".");
+  const authors = formatChicagoAuthorsBibJs(b.author);
+  const title = b.title || "Untitled";
+  const doiUrl = formatDoiUrlJs(b.doi);
+
+  if (b.category === "archive") {
+    const parts = [];
+    if (authors) parts.push(endWithPeriodJs(authors));
+    parts.push(/[?!]$/.test(title) ? `"${title}"` : `"${title}."`);
+    if (b.year) parts.push(endWithPeriodJs(b.year));
+    if (b.archive_info) parts.push(endWithPeriodJs(b.archive_info));
+    return parts.join(" ");
   }
   if (b.category === "article") {
-    const head = b.author ? `${b.author}. ` : "";
-    let j = b.journal || "";
-    if (b.volume) j += ` ${b.volume}`;
-    if (b.issue) j += `, no. ${b.issue}`;
-    if (b.year) j += ` (${b.year})`;
-    const pages = b.pages ? `: ${b.pages}` : "";
-    return `${head}"${b.title}." ${j}${pages}.`.replace(/\s+\./g, ".");
+    const head = authors ? `${endWithPeriodJs(authors)} ` : "";
+    const qTitle = /[?!]$/.test(title) ? `"${title}"` : `"${title}."`;
+    let s = `${head}${qTitle}`;
+    if (b.journal) s += ` *${b.journal}*`;
+    if (b.volume && b.issue) s += ` ${b.volume}, no. ${b.issue}`;
+    else if (b.volume) s += ` ${b.volume}`;
+    else if (b.issue) s += ` no. ${b.issue}`;
+    if (b.year) s += ` (${b.year})`;
+    if (b.pages) s += `: ${b.pages}`;
+    s = endWithPeriodJs(s);
+    if (doiUrl) s += ` ${doiUrl}.`;
+    return s;
   }
-  const parts = [b.author, b.title ? `"${b.title}."` : "", b.year, b.archive_info].filter(Boolean);
-  return `${parts.join(" ")}.`.replace(/\.\./g, ".");
+  const head = authors ? `${endWithPeriodJs(authors)} ` : "";
+  const tPart = /[?!]$/.test(title) ? `*${title}*` : `*${title}*.`;
+  let s = `${head}${tPart}`;
+  if (b.translator) s += ` Translated by ${b.translator.replace(/\.+$/, "")}.`;
+  const pubBits = [];
+  if (b.place && b.publisher) pubBits.push(`${b.place}: ${b.publisher}`);
+  else if (b.publisher) pubBits.push(b.publisher);
+  else if (b.place) pubBits.push(b.place);
+  if (b.year) pubBits.push(b.year);
+  if (pubBits.length) s += ` ${pubBits.join(", ")}.`;
+  if (doiUrl) s += ` ${doiUrl}.`;
+  return s;
+}
+
+function formatAutoFootnote(bib, doc, page = "") {
+  return isChineseBibJs(bib, doc) ? formatLishiFootnote(bib, doc, page) : formatChicagoFootnote(bib, doc, page);
+}
+
+function formatAutoBibliography(bib, doc) {
+  return isChineseBibJs(bib, doc) ? formatLishiBibliography(bib, doc) : formatChicagoBibliography(bib, doc);
+}
+
+function formatCitationByStyle(style, kind, bib, doc, page = "") {
+  const st = (style || "auto").toLowerCase();
+  if (kind === "footnote") {
+    if (st === "chicago") return formatChicagoFootnote(bib, doc, page);
+    if (st === "lishi") return formatLishiFootnote(bib, doc, page);
+    return formatAutoFootnote(bib, doc, page);
+  }
+  if (st === "chicago") return formatChicagoBibliography(bib, doc);
+  if (st === "lishi") return formatLishiBibliography(bib, doc);
+  return formatAutoBibliography(bib, doc);
 }
 
 function initCitationAndBibTools() {
@@ -6090,11 +6590,12 @@ function initCitationAndBibTools() {
 
   const refreshCitePreview = () => {
     if (!state.currentDoc) return;
-    const style = $("#citeStyleSelect").value || "lishi";
+    const style = $("#citeStyleSelect").value || "auto";
     const page = ($("#citePageInput").value || "").trim();
     const bib = normalizeBibJs(state.currentDoc.bib, state.currentDoc);
-    const fn = style === "chicago" ? formatChicagoFootnote(bib, state.currentDoc, page) : formatLishiFootnote(bib, state.currentDoc, page);
-    $("#citeFootnotePreview").textContent = fn;
+    const fn = formatCitationByStyle(style, "footnote", bib, state.currentDoc, page);
+    $("#citeFootnotePreview").dataset.rawMd = fn;
+    $("#citeFootnotePreview").innerHTML = renderCitationMarkdownHtml(fn);
   };
 
   const openCitePopover = (quoteText = "") => {
@@ -6107,8 +6608,8 @@ function initCitationAndBibTools() {
     } else {
       excEl.classList.add("hidden");
     }
-    let savedStyle = "lishi";
-    try { savedStyle = localStorage.getItem("ss_cite_style") || "lishi"; } catch (_) {}
+    let savedStyle = "auto";
+    try { savedStyle = localStorage.getItem("ss_cite_style") || "auto"; } catch (_) {}
     $("#citeStyleSelect").value = savedStyle;
     $("#citePageInput").value = getCalibratedPage(state.currentDoc, state.activeSegIndex, state.viewer.pdfPage);
     refreshCitePreview();
@@ -6138,11 +6639,11 @@ function initCitationAndBibTools() {
     e.stopPropagation();
     hideFloatBar();
     if (!state.currentDoc) return;
-    let style = "lishi";
-    try { style = localStorage.getItem("ss_cite_style") || "lishi"; } catch (_) {}
+    let style = "auto";
+    try { style = localStorage.getItem("ss_cite_style") || "auto"; } catch (_) {}
     const page = getCalibratedPage(state.currentDoc, state.activeSegIndex, state.viewer.pdfPage);
     const bib = normalizeBibJs(state.currentDoc.bib, state.currentDoc);
-    const fn = style === "chicago" ? formatChicagoFootnote(bib, state.currentDoc, page) : formatLishiFootnote(bib, state.currentDoc, page);
+    const fn = formatCitationByStyle(style, "footnote", bib, state.currentDoc, page);
     const noteEl = $("#docNotesInput");
     if (noteEl) {
       const block = `> 「${selState.text}」\n> ——${fn}`;
@@ -6161,22 +6662,22 @@ function initCitationAndBibTools() {
   citeModal.addEventListener("click", (e) => { if (e.target.id === "citePopoverModal") citeModal.classList.add("hidden"); });
 
   $("#btnCiteCopyFootnote").addEventListener("click", async () => {
-    const fn = $("#citeFootnotePreview").textContent || "";
-    await navigator.clipboard.writeText(fn);
-    toast("已复制规范脚注！", "success");
+    const fnMd = $("#citeFootnotePreview").dataset.rawMd || $("#citeFootnotePreview").textContent || "";
+    await copyCitationRichText(fnMd);
+    toast("已复制规范脚注（含斜体格式，粘贴至 Word 自动保留）！", "success");
     citeModal.classList.add("hidden");
   });
 
   $("#btnCiteCopyQuoteAndNote").addEventListener("click", async () => {
-    const fn = $("#citeFootnotePreview").textContent || "";
-    const combined = selState.text ? `“${selState.text}”\n——${fn}` : fn;
-    await navigator.clipboard.writeText(combined);
+    const fnMd = $("#citeFootnotePreview").dataset.rawMd || $("#citeFootnotePreview").textContent || "";
+    const combined = selState.text ? `“${selState.text}”\n——${fnMd}` : fnMd;
+    await copyCitationRichText(combined);
     toast("已复制引文与规范脚注！", "success");
     citeModal.classList.add("hidden");
   });
 
   $("#btnCiteAppendNote").addEventListener("click", () => {
-    const fn = $("#citeFootnotePreview").textContent || "";
+    const fn = $("#citeFootnotePreview").dataset.rawMd || $("#citeFootnotePreview").textContent || "";
     const noteEl = $("#docNotesInput");
     if (noteEl) {
       const block = selState.text ? `> 「${selState.text}」\n> ——${fn}` : `> ${fn}`;
@@ -6211,12 +6712,61 @@ function initCitationAndBibTools() {
     };
   };
 
+  bibEditState.previewMode = "auto";
+  if ($("#bibPreviewModeBar")) {
+    $("#bibPreviewModeBar").addEventListener("click", (e) => {
+      const pill = e.target.closest(".bib-mode-pill");
+      if (!pill || !pill.dataset.mode) return;
+      bibEditState.previewMode = pill.dataset.mode;
+      $$("#bibPreviewModeBar .bib-mode-pill").forEach((el) => el.classList.toggle("active", el === pill));
+      updateBibLivePreview();
+    });
+  }
+
   const updateBibLivePreview = () => {
     const b = readBibForm();
-    const lishi = formatLishiBibliography(b, bibEditState.docObj);
-    const chi = formatChicagoBibliography(b, bibEditState.docObj);
-    $("#bibLivePreview").innerHTML = `<div><strong>《历史研究》：</strong>${escapeHtml(lishi)}</div><div style="margin-top:4px;"><strong>Chicago 17th：</strong>${escapeHtml(chi)}</div>`;
+    const isZh = isChineseBibJs(b, bibEditState.docObj);
+    const mode = bibEditState.previewMode || "auto";
+    const effStyle = mode === "auto" ? (isZh ? "lishi" : "chicago") : mode;
+    const styleLabel = effStyle === "chicago" ? "Chicago 17th" : "《历史研究》";
+    const badgeText = mode === "auto"
+      ? (isZh ? "自动识别：中文文献 → 《历史研究》规范" : "自动识别：外文文献 → Chicago 17th 规范")
+      : `当前手动指定：${styleLabel}`;
+    const bibMd = formatCitationByStyle(effStyle, "bibliography", b, bibEditState.docObj);
+    const fnMd = formatCitationByStyle(effStyle, "footnote", b, bibEditState.docObj, "");
+    const previewEl = $("#bibLivePreview");
+    previewEl.dataset.bibMd = bibMd;
+    previewEl.dataset.fnMd = fnMd;
+    previewEl.innerHTML = `
+      <div class="bib-lang-badge">${escapeHtml(badgeText)}</div>
+      <div class="bib-preview-row">
+        <div class="bib-preview-row-head">
+          <span class="bib-preview-label">参考文献（${escapeHtml(styleLabel)}）</span>
+          <button type="button" class="bib-preview-copy-btn" data-copy="bib">📋 复制</button>
+        </div>
+        <div class="bib-preview-text">${renderCitationMarkdownHtml(bibMd)}</div>
+      </div>
+      <div class="bib-preview-row">
+        <div class="bib-preview-row-head">
+          <span class="bib-preview-label">脚注（${escapeHtml(styleLabel)}）</span>
+          <button type="button" class="bib-preview-copy-btn" data-copy="fn">📋 复制</button>
+        </div>
+        <div class="bib-preview-text">${renderCitationMarkdownHtml(fnMd)}</div>
+      </div>
+    `;
   };
+
+  if ($("#bibLivePreview")) {
+    $("#bibLivePreview").addEventListener("click", async (e) => {
+      const btn = e.target.closest(".bib-preview-copy-btn");
+      if (!btn) return;
+      const previewEl = $("#bibLivePreview");
+      const raw = btn.dataset.copy === "fn" ? (previewEl.dataset.fnMd || "") : (previewEl.dataset.bibMd || "");
+      if (!raw) return;
+      await copyCitationRichText(raw);
+      toast(btn.dataset.copy === "fn" ? "已复制规范脚注（含斜体格式）" : "已复制规范参考文献（含斜体格式）", "success");
+    });
+  }
 
   const fillBibForm = (bib, docObj) => {
     const b = normalizeBibJs(bib, docObj);
@@ -6278,8 +6828,8 @@ function initCitationAndBibTools() {
       }
       list.innerHTML = cands.map((c, i) => {
         const b = normalizeBibJs(c);
-        const preview = formatLishiBibliography(b);
-        return `<div class="bib-cand-item" data-idx="${i}"><strong>[${escapeHtml(c.source || "Web")}]</strong> ${escapeHtml(preview)}</div>`;
+        const preview = formatAutoBibliography(b);
+        return `<div class="bib-cand-item" data-idx="${i}"><strong>[${escapeHtml(c.source || "Web")}]</strong> ${renderCitationMarkdownHtml(preview)}</div>`;
       }).join("");
       list._cands = cands;
       list.classList.remove("hidden");
@@ -6391,11 +6941,12 @@ function initCitationAndBibTools() {
     $("#btnCopyProjectBib").addEventListener("click", async () => {
       const pid = state.selectedProjectEditId || state.currentProjectId;
       if (!pid) return;
-      const style = ($("#bibExportStyleSelect") && $("#bibExportStyleSelect").value) || "lishi";
+      const style = ($("#bibExportStyleSelect") && $("#bibExportStyleSelect").value) || "auto";
       try {
         const res = await api(`/api/projects/${encodeURIComponent(pid)}/bibliography?style=${encodeURIComponent(style)}`);
-        await navigator.clipboard.writeText(res.text || "");
-        toast(`已按「${style === "chicago" ? "Chicago 17th" : "《历史研究》"}」复制本项目全部参考文献表（共 ${(res.entries || []).length} 条）`, "success");
+        await copyCitationRichText(res.text || "");
+        const styleName = style === "chicago" ? "Chicago 17th" : (style === "lishi" ? "《历史研究》" : "自动按语种");
+        toast(`已按「${styleName}」复制本项目全部参考文献表（共 ${(res.entries || []).length} 条）`, "success");
       } catch (e) {
         toast(`复制参考文献表失败：${e.message}`, "error");
       }
@@ -6415,11 +6966,11 @@ function initCitationAndBibTools() {
         e.stopPropagation();
         const docObj = (archiveState.docs || []).find((d) => d.id === copyBtn.dataset.docid);
         if (!docObj) return;
-        const style = ($("#bibExportStyleSelect") && $("#bibExportStyleSelect").value) || "lishi";
+        const style = ($("#bibExportStyleSelect") && $("#bibExportStyleSelect").value) || "auto";
         const bib = normalizeBibJs(docObj.bib, docObj);
-        const text = style === "chicago" ? formatChicagoBibliography(bib, docObj) : formatLishiBibliography(bib, docObj);
-        await navigator.clipboard.writeText(text);
-        toast("已复制规范参考文献条目！", "success");
+        const text = formatCitationByStyle(style, "bibliography", bib, docObj);
+        await copyCitationRichText(text);
+        toast("已复制规范参考文献条目（含斜体格式）！", "success");
       }
     }, true);
   }

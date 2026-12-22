@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>史师傅厨房 · AI 史料研读工作台</title>
   <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
-  <link rel="stylesheet" href="/styles.css?v=3.9.1" />
+  <link rel="stylesheet" href="/styles.css?v=3.9.2" />
   <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
 </head>
 <body>
@@ -131,6 +131,7 @@
                 <div class="doc-picker-search-wrap">
                   <svg class="ui-ic ui-ic-sm doc-picker-search-ic"><use href="#ic-search"/></svg>
                   <input type="text" id="docPickerSearch" class="doc-picker-search" placeholder="快速筛选文献或文件夹..." autocomplete="off" />
+                  <button type="button" class="btn btn-soft btn-xs doc-picker-new-folder-btn" id="btnNewDocFolder" title="新建自定义文献分类（支持拖拽归类，刷新后持久保留）">＋ 新建分类</button>
                 </div>
                 <div class="doc-picker-list" id="docPickerList"></div>
               </div>
@@ -494,8 +495,9 @@
                     <option value="chrono_desc">编年倒序（年-月 ↓）</option>
                   </select>
                   <select id="bibExportStyleSelect" class="select-sm" title="切换书目与参考文献格式">
-                    <option value="lishi">《历史研究》规范</option>
+                    <option value="auto" selected>自动按语种（中:《历史研究》/ 外:Chicago 17th）</option>
                     <option value="chicago">Chicago 17th</option>
+                    <option value="lishi">《历史研究》规范</option>
                   </select>
                   <button class="btn btn-soft btn-xs" id="btnCopyProjectBib" title="按当前规范一键复制本项目全部参考文献表"><svg class="ui-ic ui-ic-xs"><use href="#ic-copy"/></svg>复制参考文献</button>
                   <span class="archive-count-badge" id="processedCountBadge">0 篇已处理</span>
@@ -1091,8 +1093,9 @@
         <div class="form-field" style="margin-bottom:8px;">
           <label>引用格式规范</label>
           <select id="citeStyleSelect">
-            <option value="lishi">《历史研究》注释规范</option>
+            <option value="auto">自动按语种（中文《历史研究》 / 外文 Chicago 17th）</option>
             <option value="chicago">芝加哥手册第 17 版 (Chicago 17th)</option>
+            <option value="lishi">《历史研究》注释规范</option>
           </select>
         </div>
         <div class="form-field" style="margin-bottom:8px;">
@@ -1189,7 +1192,14 @@
         </div>
       </div>
       <div class="form-field" style="margin-top:8px;margin-bottom:10px;">
-        <label>参考文献预览（《历史研究》 / Chicago 17th）</label>
+        <div class="bib-preview-header-row">
+          <label style="margin:0;">参考文献与脚注预览</label>
+          <div class="bib-preview-mode-bar" id="bibPreviewModeBar">
+            <button type="button" class="bib-mode-pill active" data-mode="auto" title="中文文献自动用《历史研究》，外文文献自动用 Chicago 17th">自动按语种</button>
+            <button type="button" class="bib-mode-pill" data-mode="chicago" title="强制使用芝加哥手册第 17 版 (Chicago 17th)">Chicago 17th</button>
+            <button type="button" class="bib-mode-pill" data-mode="lishi" title="强制使用《历史研究》规范">《历史研究》</button>
+          </div>
+        </div>
         <div class="cite-preview-box" id="bibLivePreview" style="font-size:12px;"></div>
       </div>
       <label class="checkbox-row" style="margin:4px 0 10px;">
@@ -1327,6 +1337,6 @@
     </button>
   </div>
 
-  <script src="/app.js?v=3.9.1"></script>
+  <script src="/app.js?v=3.9.2"></script>
 </body>
 </html>

@@ -20,8 +20,8 @@ from typing import Any, Dict, Optional, Tuple
 from core import citation_formatter, llm_client, obsidian_exporter, storage, updater
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "3.9.1"
-RELEASE_DATE = "2026-12-16"
+APP_VERSION = "3.9.2"
+RELEASE_DATE = "2026-12-21"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}
 _SERVICE_ACTIVE = True
@@ -483,7 +483,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
 
             if path.startswith("/api/projects/") and path.endswith("/bibliography"):
                 pid = path.split("/")[3]
-                style = (qs.get("style", ["lishi"])[0] or "lishi").strip().lower()
+                style = (qs.get("style", ["auto"])[0] or "auto").strip().lower()
                 proj = storage.get_project(pid)
                 if not proj:
                     return self._send_json({"error": "项目不存在"}, 404)
@@ -493,14 +493,20 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     bib = citation_formatter.normalize_bib(d.get("bib"), d)
                     if style == "chicago":
                         formatted = citation_formatter.format_chicago_bibliography(bib)
-                    else:
+                        footnote = citation_formatter.format_chicago_footnote(bib)
+                    elif style == "lishi":
                         formatted = citation_formatter.format_lishi_bibliography(bib)
+                        footnote = citation_formatter.format_lishi_footnote(bib)
+                    else:
+                        formatted = citation_formatter.format_auto_bibliography(bib)
+                        footnote = citation_formatter.format_auto_footnote(bib)
                     entries.append({
                         "doc_id": d["id"],
                         "title": d["title"],
                         "category": bib.get("category", "archive"),
                         "bib": bib,
                         "formatted": formatted,
+                        "footnote": footnote,
                     })
                 grouped = {"book": [], "article": [], "archive": [], "visual": []}
                 for e in entries:
@@ -765,6 +771,22 @@ class DocuLabHandler(BaseHTTPRequestHandler):
 
             if path == "/api/projects":
                 return self._send_json({"project": storage.create_project(body)})
+
+            if path.startswith("/api/projects/") and path.endswith("/folders"):
+                pid = path.split("/")[3]
+                try:
+                    proj = storage.create_project_folder(pid, body.get("name", ""))
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                return self._send_json({"project": proj}) if proj else self._send_json({"error": "项目不存在"}, 404)
+
+            if path.startswith("/api/projects/") and path.endswith("/folders/dissolve"):
+                pid = path.split("/")[3]
+                try:
+                    proj = storage.dissolve_project_folder(pid, body.get("name", ""))
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                return self._send_json({"project": proj}) if proj else self._send_json({"error": "项目不存在"}, 404)
 
             # ---- Documents ----
             if path == "/api/documents":
@@ -1549,6 +1571,13 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         try:
             body = self._read_json()
+            if path.startswith("/api/projects/") and path.endswith("/folders"):
+                pid = path.split("/")[3]
+                try:
+                    proj = storage.rename_project_folder(pid, body.get("old_name", ""), body.get("new_name", ""))
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                return self._send_json({"project": proj}) if proj else self._send_json({"error": "项目不存在"}, 404)
             if path.startswith("/api/projects/"):
                 proj = storage.update_project(path.split("/")[3], body)
                 return self._send_json({"project": proj}) if proj else self._send_json({"error": "项目不存在"}, 404)
