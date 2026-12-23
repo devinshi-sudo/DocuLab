@@ -6,6 +6,7 @@ can be copied across Mac and Windows computers seamlessly.
 
 import json
 import os
+import re
 import sqlite3
 import time
 import io
