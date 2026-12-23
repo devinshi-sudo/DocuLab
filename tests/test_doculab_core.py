@@ -345,5 +345,83 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         self.assertIn("%%重要商业城市%%", md)
 
 
+    # ---------------- 4. Phase 2 Performance: Indexes, FTS5, Summary API & Gzip ----------------
+
+    def test_11_sqlite_indexes_fts5_and_lightweight_entities(self) -> None:
+        conn = self.storage.get_conn()
+        try:
+            idxs = {r["name"] for r in conn.execute("PRAGMA index_list(documents)").fetchall()}
+        finally:
+            conn.close()
+        self.assertIn("idx_documents_project_created", idxs)
+
+        proj = self.storage.create_project({"name": "千篇检索性能测试"})
+        d_en = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "Cold War Technocracy",
+            "segments": [
+                {"id": "p1", "original": "Cybernetics and global technocracy in 1968.", "translation": "1968年的控制论与全球技术官僚。", "note": "", "user_note": "核心段落"}
+            ],
+            "entities": {"people": ["Norbert Wiener"], "places": ["Cambridge"]},
+        })
+        d_other = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "Unrelated Empty Doc",
+            "segments": [],
+            "entities": {},
+        })
+
+        # English FTS5 search
+        res_en = self.storage.search_local_knowledge("technocracy", proj["id"])
+        self.assertTrue(any(r["doc_id"] == d_en["id"] for r in res_en))
+        self.assertFalse(any(r["doc_id"] == d_other["id"] for r in res_en))
+
+        # Chinese substring search
+        res_zh = self.storage.search_local_knowledge("技术官僚", proj["id"])
+        self.assertTrue(any(r["doc_id"] == d_en["id"] for r in res_zh))
+
+        # Lightweight entity aggregation skips empty-entity docs cleanly
+        ent_res = self.storage.get_project_entities(proj["id"])
+        names = [e["name"] for e in ent_res.get("entities", [])]
+        self.assertIn("Norbert Wiener", names)
+
+        # Delete document removes it from FTS5 index cleanly
+        self.storage.delete_document(d_en["id"])
+        res_after = self.storage.search_local_knowledge("technocracy", proj["id"])
+        self.assertFalse(any(r["doc_id"] == d_en["id"] for r in res_after))
+
+    def test_12_lightweight_summary_listing_and_gzip_static(self) -> None:
+        proj = self.storage.create_project({"name": "轻量列表测试"})
+        doc = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "Long Monograph",
+            "segments": [
+                {"id": "p1", "original": "Page 1 text", "translation": "第一页", "user_note": "重要笔记"},
+                {"id": "p2", "original": "Page 2 text", "translation": "第二页", "user_note": ""},
+            ],
+        })
+        st, _, data = self._request("GET", f"/api/documents?project_id={proj['id']}&summary=1")
+        self.assertEqual(st, 200)
+        item = next(d for d in data["documents"] if d["id"] == doc["id"])
+        self.assertEqual(item["segment_count"], 2)
+        self.assertEqual(item["noted_count"], 1)
+        self.assertTrue(item["is_processed"])
+        self.assertNotIn("segments", item)
+        self.assertNotIn("chat_history", item)
+        self.assertNotIn("annotations", item)
+
+        # Verify gzip pre-compression on /app.js
+        import gzip as _gzip
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", "/app.js", headers={"Host": f"127.0.0.1:{self.port}", "Accept-Encoding": "gzip"})
+        resp = conn.getresponse()
+        raw_gz = resp.read()
+        hdrs = {k.lower(): v for k, v in resp.getheaders()}
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(hdrs.get("content-encoding"), "gzip")
+        decompressed = _gzip.decompress(raw_gz)
+        self.assertLess(len(raw_gz), len(decompressed) // 2)
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@ Zero third-party dependencies. Works identically on macOS and Windows.
 """
 
 import base64
+import gzip
 import hashlib
 import json
 import mimetypes
@@ -20,10 +21,10 @@ from typing import Any, Dict, Optional, Tuple
 from core import citation_formatter, llm_client, obsidian_exporter, storage, updater
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "3.9.3"
-RELEASE_DATE = "2026-12-22"
+APP_VERSION = "3.9.4"
+RELEASE_DATE = "2026-12-23"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
-_STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}
+_STATIC_CACHE: Dict[str, Tuple[bytes, Optional[bytes], str]] = {}
 _STATIC_CACHE_LOCK = threading.Lock()
 _SERVICE_ACTIVE = True
 _FILE_SHA256_CACHE: Dict[str, tuple] = {}
@@ -71,22 +72,28 @@ _CLEAN_PROGRESS_LOCK = threading.Lock()
 
 
 def preload_static() -> None:
-    _STATIC_CACHE.clear()
-    if not STATIC_DIR.is_dir():
-        return
-    for p in STATIC_DIR.rglob("*"):
-        if p.is_file():
-            rel = p.relative_to(STATIC_DIR).as_posix()
-            mime, _ = mimetypes.guess_type(str(p))
-            if rel.endswith(".js"):
-                mime = "application/javascript; charset=utf-8"
-            elif rel.endswith(".css"):
-                mime = "text/css; charset=utf-8"
-            elif rel.endswith(".html"):
-                mime = "text/html; charset=utf-8"
-            elif rel.endswith(".svg"):
-                mime = "image/svg+xml"
-            _STATIC_CACHE[rel] = (p.read_bytes(), mime or "application/octet-stream")
+    new_cache: Dict[str, Tuple[bytes, Optional[bytes], str]] = {}
+    if STATIC_DIR.is_dir():
+        for p in STATIC_DIR.rglob("*"):
+            if p.is_file():
+                rel = p.relative_to(STATIC_DIR).as_posix()
+                mime, _ = mimetypes.guess_type(str(p))
+                if rel.endswith(".js"):
+                    mime = "application/javascript; charset=utf-8"
+                elif rel.endswith(".css"):
+                    mime = "text/css; charset=utf-8"
+                elif rel.endswith(".html"):
+                    mime = "text/html; charset=utf-8"
+                elif rel.endswith(".svg"):
+                    mime = "image/svg+xml"
+                raw = p.read_bytes()
+                gz = None
+                if len(raw) >= 1024 and rel.endswith((".js", ".css", ".html", ".svg", ".json")):
+                    gz = gzip.compress(raw, compresslevel=6)
+                new_cache[rel] = (raw, gz, mime or "application/octet-stream")
+    with _STATIC_CACHE_LOCK:
+        _STATIC_CACHE.clear()
+        _STATIC_CACHE.update(new_cache)
 
 
 def _get_net_opts(override: Optional[Dict[str, Any]] = None, provider: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -265,11 +272,27 @@ class DocuLabHandler(BaseHTTPRequestHandler):
 
     def _serve_static(self, rel_path: str) -> None:
         clean = rel_path.lstrip("/") or "index.html"
-        if not _STATIC_CACHE:
+        with _STATIC_CACHE_LOCK:
+            empty = not _STATIC_CACHE
+        if empty:
             preload_static()
-        entry = _STATIC_CACHE.get(clean) or _STATIC_CACHE.get("index.html")
+        with _STATIC_CACHE_LOCK:
+            entry = _STATIC_CACHE.get(clean) or _STATIC_CACHE.get("index.html")
         if entry:
-            self._send_bytes(entry[0], entry[1], no_cache=True)
+            raw, gz, ctype = entry
+            accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+            if gz is not None and "gzip" in accept_enc:
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
+                self.send_header("Content-Length", str(len(gz)))
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self._send_security_headers()
+                self.end_headers()
+                self.wfile.write(gz)
+                return
+            self._send_bytes(raw, ctype, no_cache=True)
             return
         self._send_json({"error": "Static asset not found"}, 404)
 
@@ -554,7 +577,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 proj = storage.get_project(pid)
                 if not proj:
                     return self._send_json({"error": "项目不存在"}, 404)
-                docs = storage.list_documents(pid)
+                docs = storage.list_documents_summary(pid)
                 entries = []
                 for d in docs:
                     bib = citation_formatter.normalize_bib(d.get("bib"), d)
@@ -613,11 +636,14 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 return self._send_bytes(md.encode("utf-8"), "text/markdown; charset=utf-8", filename=f"{safe}_双语对照汇编.md")
 
             if path == "/api/documents":
-                return self._send_json({"documents": storage.list_documents(qs.get("project_id", [None])[0])})
+                pid = qs.get("project_id", [None])[0]
+                if (qs.get("summary", ["0"])[0] or "0").lower() in ("1", "true", "yes"):
+                    return self._send_json({"documents": storage.list_documents_summary(pid)})
+                return self._send_json({"documents": storage.list_documents(pid)})
 
             if path.startswith("/api/projects/") and path.endswith("/file-fingerprints"):
                 pid = path.split("/")[3]
-                docs = storage.list_documents(pid)
+                docs = storage.list_documents_summary(pid)
                 items = []
                 for d in docs:
                     fp = d.get("file_path") or ""

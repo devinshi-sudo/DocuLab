@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v3.9.3)'
+        description: 'Release tag (e.g. v3.9.4)'
         required: true
-        default: 'v3.9.3'
+        default: 'v3.9.4'
 
 permissions:
   contents: write
@@ -90,7 +90,7 @@ jobs:
         shell: pwsh
         run: |
           $srv = Get-Content -Raw -Encoding UTF8 core/server.py
-          $ver = if ($srv -match 'APP_VERSION\s*=\s*["'']([^"'']+)["'']') { $Matches[1] } else { '3.9.3' }
+          $ver = if ($srv -match 'APP_VERSION\s*=\s*["'']([^"'']+)["'']') { $Matches[1] } else { '3.9.4' }
           iscc "/DMyAppVersion=$ver" build/installer_windows.iss
       - name: Upload Setup.exe artifact
         uses: actions/upload-artifact@v6
@@ -114,7 +114,7 @@ jobs:
           root = Path(".")
           srv = (root / "core/server.py").read_text(encoding="utf-8")
           m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', srv)
-          ver = m.group(1) if m else "3.9.3"
+          ver = m.group(1) if m else "3.9.4"
           out_dir = root / "dist"
           out_dir.mkdir(exist_ok=True)
           out_zip = out_dir / f"DocuLab-v{ver}-Portable-Mac-Win.zip"

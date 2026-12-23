@@ -15,7 +15,7 @@ APP_VER="$(python3 - <<'PY'
 import re, pathlib
 t = pathlib.Path("core/server.py").read_text(encoding="utf-8")
 m = re.search(r'APP_VERSION\s*=\s*["\x27]([^"\x27]+)["\x27]', t)
-print(m.group(1) if m else "3.9.3")
+print(m.group(1) if m else "3.9.4")
 PY
 )"
 echo "=== Building DocuLab v${APP_VER} macOS (${ARCH_LABEL}) ==="

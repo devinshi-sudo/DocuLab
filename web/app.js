@@ -386,7 +386,7 @@ async function loadProjects() {
 }
 
 async function loadDocuments(preferredDocId = null, selectOpts = {}) {
-  const q = state.currentProjectId ? `?project_id=${encodeURIComponent(state.currentProjectId)}` : "";
+  const q = state.currentProjectId ? `?project_id=${encodeURIComponent(state.currentProjectId)}&summary=1` : "?summary=1";
   const data = await api(`/api/documents${q}`);
   state.documents = data.documents || [];
   renderDocSelect();
@@ -735,7 +735,7 @@ async function moveDocToFolder(docId, targetFolder) {
 }
 
 function isDocProcessed(doc) {
-  return Boolean(doc && Array.isArray(doc.segments) && doc.segments.length > 0);
+  return Boolean(doc && (doc.is_processed || (typeof doc.segment_count === "number" && doc.segment_count > 0) || (Array.isArray(doc.segments) && doc.segments.length > 0)));
 }
 
 function getDocDisplayIconSvg(doc) {
@@ -2981,13 +2981,13 @@ async function runBatchQueue() {
     const curFolder = getDocFolderName(batchDoc);
     if (!curFolder) return toast("当前文献不属于任何文件夹", "error");
     targetDocs = state.documents
-      .filter((d) => d.has_file && getDocFolderName(d) === curFolder && (!d.segments || d.segments.length === 0))
+      .filter((d) => d.has_file && getDocFolderName(d) === curFolder && !isDocProcessed(d))
       .map((d) => ({ ...d }));
     if (!targetDocs.length) return toast(`文件夹「${curFolder}」内的文件均已处理；如需重跑请选择「本项目全部」`, "info");
   } else if (scope === "all_docs") {
     targetDocs = state.documents.filter((d) => d.has_file).map((d) => ({ ...d }));
   } else {
-    targetDocs = state.documents.filter((d) => d.has_file && (!d.segments || d.segments.length === 0)).map((d) => ({ ...d }));
+    targetDocs = state.documents.filter((d) => d.has_file && !isDocProcessed(d)).map((d) => ({ ...d }));
   }
   if (!targetDocs.length) return toast("没有符合条件的待处理档案", "error");
 
@@ -8230,11 +8230,12 @@ function initV36Features() {
         htmlParts.push(`<div class="chrono-group-head">📅 ${escapeHtml(label)}（${items.length} 篇）</div>`);
         items.forEach((d) => {
           const segs = d.segments || [];
-          const noted = segs.filter((s) => (s.user_note || "").trim()).length;
+          const segCount = typeof d.segment_count === "number" ? d.segment_count : segs.length;
+          const noted = typeof d.noted_count === "number" ? d.noted_count : segs.filter((s) => (s.user_note || "").trim()).length;
           htmlParts.push(
             `<div class="bib-item-row" data-docid="${escapeHtml(d.id)}" style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;background:var(--surface-tint);margin-bottom:6px;cursor:pointer;">` +
             `<div><strong>${escapeHtml(d.title)}</strong> <span style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(d.era || "")}</span></div>` +
-            `<span style="font-size:11.5px;color:var(--text-muted);">已处理 ${segs.length} 页${noted ? ` · ${noted} 条笔记` : ""}</span>` +
+            `<span style="font-size:11.5px;color:var(--text-muted);">已处理 ${segCount} 页${noted ? ` · ${noted} 条笔记` : ""}</span>` +
             `</div>`
           );
         });
@@ -8348,7 +8349,7 @@ function getOrientScopeImageDocs() {
     const curFolder = getDocFolderName(state.currentDoc);
     scoped = curFolder ? docs.filter((d) => getDocFolderName(d) === curFolder) : (state.currentDoc ? [state.currentDoc] : []);
   } else if (scope === "unprocessed") {
-    scoped = docs.filter((d) => !d.segments || !d.segments.length);
+    scoped = docs.filter((d) => !isDocProcessed(d));
   } else {
     scoped = docs;
   }

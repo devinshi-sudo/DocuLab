@@ -820,6 +820,12 @@ def init_db() -> None:
 
             CREATE INDEX IF NOT EXISTS idx_text_annotations_doc
                 ON text_annotations(document_id, segment_id, field);
+
+            CREATE INDEX IF NOT EXISTS idx_documents_project_created
+                ON documents(project_id, created_at, id);
+
+            CREATE INDEX IF NOT EXISTS idx_documents_updated
+                ON documents(updated_at DESC);
             """
         )
 
@@ -1008,6 +1014,8 @@ def init_db() -> None:
                     now,
                 ),
             )
+        _init_fts_schema(conn)
+        _ensure_fts_populated(conn)
         conn.commit()
     finally:
         conn.close()
@@ -1300,10 +1308,114 @@ def update_project(project_id: str, data: Dict[str, Any]) -> Optional[Dict[str, 
     return get_project(project_id)
 
 
+
+_FTS5_AVAILABLE: Optional[bool] = None
+
+
+def _init_fts_schema(conn: sqlite3.Connection) -> bool:
+    global _FTS5_AVAILABLE
+    try:
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+                doc_id UNINDEXED,
+                project_id UNINDEXED,
+                title,
+                filename,
+                body,
+                tokenize='unicode61'
+            );
+            """
+        )
+        _FTS5_AVAILABLE = True
+        return True
+    except Exception:
+        _FTS5_AVAILABLE = False
+        return False
+
+
+def _build_fts_body_from_row(row: sqlite3.Row) -> str:
+    parts = [
+        str(row["notes"] or ""),
+        str(row["summary"] or ""),
+        str(row["source_citation"] or ""),
+    ]
+    try:
+        segs = json.loads(row["segments_json"] or "[]")
+        if isinstance(segs, list):
+            for seg in segs:
+                if isinstance(seg, dict):
+                    for k in ("original", "translation", "note", "user_note"):
+                        v = seg.get(k)
+                        if v:
+                            parts.append(str(v))
+    except Exception:
+        pass
+    return "\n".join(p for p in parts if p)
+
+
+def _sync_document_fts(conn: sqlite3.Connection, doc_id: str) -> None:
+    if _FTS5_AVAILABLE is False:
+        return
+    try:
+        conn.execute("DELETE FROM documents_fts WHERE doc_id = ?", (doc_id,))
+        r = conn.execute(
+            "SELECT id, project_id, title, filename, notes, summary, source_citation, segments_json FROM documents WHERE id = ?",
+            (doc_id,),
+        ).fetchone()
+        if r:
+            conn.execute(
+                "INSERT INTO documents_fts (doc_id, project_id, title, filename, body) VALUES (?, ?, ?, ?, ?)",
+                (r["id"], r["project_id"], r["title"] or "", r["filename"] or "", _build_fts_body_from_row(r)),
+            )
+    except Exception:
+        pass
+
+
+def _delete_document_fts(conn: sqlite3.Connection, doc_id: str) -> None:
+    if _FTS5_AVAILABLE is False:
+        return
+    try:
+        conn.execute("DELETE FROM documents_fts WHERE doc_id = ?", (doc_id,))
+    except Exception:
+        pass
+
+
+def _delete_project_fts(conn: sqlite3.Connection, project_id: str) -> None:
+    if _FTS5_AVAILABLE is False:
+        return
+    try:
+        conn.execute("DELETE FROM documents_fts WHERE project_id = ?", (project_id,))
+    except Exception:
+        pass
+
+
+def _ensure_fts_populated(conn: sqlite3.Connection) -> None:
+    if not _FTS5_AVAILABLE:
+        return
+    try:
+        doc_cnt = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        fts_cnt = conn.execute("SELECT COUNT(*) FROM documents_fts").fetchone()[0]
+        if doc_cnt == fts_cnt:
+            return
+        conn.execute("DELETE FROM documents_fts")
+        rows = conn.execute(
+            "SELECT id, project_id, title, filename, notes, summary, source_citation, segments_json FROM documents"
+        ).fetchall()
+        for r in rows:
+            conn.execute(
+                "INSERT INTO documents_fts (doc_id, project_id, title, filename, body) VALUES (?, ?, ?, ?, ?)",
+                (r["id"], r["project_id"], r["title"] or "", r["filename"] or "", _build_fts_body_from_row(r)),
+            )
+    except Exception:
+        pass
+
+
 def delete_project(project_id: str) -> bool:
     conn = get_conn()
     try:
         cur = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        _delete_project_fts(conn, project_id)
         conn.commit()
         return cur.rowcount > 0
     finally:
@@ -1659,6 +1771,59 @@ def list_documents(project_id: Optional[str] = None) -> List[Dict[str, Any]]:
         conn.close()
 
 
+def list_documents_summary(project_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Lightweight document metadata listing without deserializing full segments/chat/annotations."""
+    conn = get_conn()
+    try:
+        cols = (
+            "id, project_id, title, filename, file_relpath, mime_type, doc_type, "
+            "source_lang, target_lang, era, source_citation, bib_json, custom_folder, "
+            "last_synced_at, created_at, updated_at, "
+            "CASE WHEN segments_json IS NOT NULL AND segments_json != '[]' AND segments_json != '' "
+            "THEN json_array_length(segments_json) ELSE 0 END AS segment_count, "
+            "CASE WHEN INSTR(COALESCE(segments_json, ''), '\"user_note\"') > 0 THEN segments_json ELSE '' END AS _noted_probe"
+        )
+        if project_id:
+            rows = conn.execute(
+                f"SELECT {cols} FROM documents WHERE project_id = ? ORDER BY created_at ASC, id ASC",
+                (project_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"SELECT {cols} FROM documents ORDER BY created_at ASC, id ASC"
+            ).fetchall()
+        res: List[Dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            probe = item.pop("_noted_probe", "") or ""
+            noted_cnt = 0
+            if probe:
+                try:
+                    segs = json.loads(probe)
+                    if isinstance(segs, list):
+                        noted_cnt = sum(1 for s in segs if isinstance(s, dict) and str(s.get("user_note") or "").strip())
+                except Exception:
+                    noted_cnt = 0
+            try:
+                bib_raw = json.loads(item.pop("bib_json", "{}") or "{}")
+                item["bib"] = bib_raw if isinstance(bib_raw, dict) else {}
+            except Exception:
+                item["bib"] = {}
+            resolved = resolve_upload_path(item.get("file_relpath", ""))
+            item["file_path"] = str(resolved) if resolved else ""
+            item["has_file"] = bool(resolved)
+            item["last_synced_at"] = item.get("last_synced_at") or 0
+            item["custom_folder"] = item.get("custom_folder") or ""
+            seg_cnt = int(item.get("segment_count") or 0)
+            item["segment_count"] = seg_cnt
+            item["noted_count"] = noted_cnt
+            item["is_processed"] = seg_cnt > 0
+            res.append(item)
+        return res
+    finally:
+        conn.close()
+
+
 def get_document(doc_id: str) -> Optional[Dict[str, Any]]:
     conn = get_conn()
     try:
@@ -1707,6 +1872,7 @@ def create_document(data: Dict[str, Any]) -> Dict[str, Any]:
                 now,
             ),
         )
+        _sync_document_fts(conn, doc_id)
         conn.commit()
     finally:
         conn.close()
@@ -1765,6 +1931,7 @@ def update_document(doc_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any
                 doc_id,
             ),
         )
+        _sync_document_fts(conn, doc_id)
         conn.commit()
     finally:
         conn.close()
@@ -1784,6 +1951,7 @@ def delete_document(doc_id: str, keep_notes: bool = False) -> bool:
             )
         else:
             cur = conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+            _delete_document_fts(conn, doc_id)
         conn.commit()
         if cur.rowcount > 0 and doc.get("file_path") and os.path.exists(doc["file_path"]):
             try:
@@ -1866,7 +2034,54 @@ def search_local_knowledge(query: str, project_id: Optional[str] = None, limit: 
         return []
     kw_low = kw.lower()
     proj_map = {p["id"]: p["name"] for p in list_projects()}
-    docs = list_documents(project_id if (project_id and project_id != "all") else None)
+    pid_filter = project_id if (project_id and project_id != "all") else None
+    conn = get_conn()
+    try:
+        cand_ids: List[str] = []
+        use_fts_match = bool(_FTS5_AVAILABLE) and bool(re.fullmatch(r"[A-Za-z0-9_\s\-]+", kw)) and len(kw) >= 2
+        if use_fts_match:
+            try:
+                fts_q = " ".join(f'"{tok}"*' for tok in re.findall(r"[A-Za-z0-9_]+", kw) if tok)
+                if fts_q:
+                    if pid_filter:
+                        rows = conn.execute(
+                            "SELECT doc_id FROM documents_fts WHERE project_id = ? AND documents_fts MATCH ? LIMIT ?",
+                            (pid_filter, fts_q, max(limit * 2, 120)),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            "SELECT doc_id FROM documents_fts WHERE documents_fts MATCH ? LIMIT ?",
+                            (fts_q, max(limit * 2, 120)),
+                        ).fetchall()
+                    cand_ids = [r["doc_id"] for r in rows]
+            except Exception:
+                cand_ids = []
+        if not cand_ids:
+            like_pat = f"%{kw_low}%"
+            sql_where = (
+                "(LOWER(title) LIKE ? OR LOWER(filename) LIKE ? OR LOWER(notes) LIKE ? "
+                "OR LOWER(summary) LIKE ? OR LOWER(source_citation) LIKE ? OR LOWER(segments_json) LIKE ?)"
+            )
+            params = [like_pat] * 6
+            if pid_filter:
+                rows = conn.execute(
+                    f"SELECT id FROM documents WHERE project_id = ? AND {sql_where} ORDER BY updated_at DESC LIMIT ?",
+                    [pid_filter] + params + [max(limit * 2, 120)],
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"SELECT id FROM documents WHERE {sql_where} ORDER BY updated_at DESC LIMIT ?",
+                    params + [max(limit * 2, 120)],
+                ).fetchall()
+            cand_ids = [r["id"] for r in rows]
+        docs = []
+        if cand_ids:
+            ph = ",".join("?" for _ in cand_ids)
+            drows = conn.execute(f"SELECT * FROM documents WHERE id IN ({ph})", cand_ids).fetchall()
+            by_id = {r["id"]: _row_to_doc(r) for r in drows}
+            docs = [by_id[i] for i in cand_ids if i in by_id]
+    finally:
+        conn.close()
 
     results: List[Dict[str, Any]] = []
     for d in docs:
@@ -2004,7 +2219,32 @@ def _calibrated_page_label(doc: Dict[str, Any], seg: Dict[str, Any], seg_idx: in
 
 def get_project_entities(project_id: str) -> Dict[str, Any]:
     """Aggregate people/places/dates/organizations/terms across all documents in a project."""
-    docs = list_documents(project_id)
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, title, entities_json, segments_json
+            FROM documents
+            WHERE project_id = ? AND entities_json IS NOT NULL AND entities_json != '{}' AND entities_json != ''
+            ORDER BY created_at ASC, id ASC
+            """,
+            (project_id,),
+        ).fetchall()
+        docs = []
+        for r in rows:
+            try:
+                ents = json.loads(r["entities_json"] or "{}")
+            except Exception:
+                ents = {}
+            if not isinstance(ents, dict) or not any(ents.values()):
+                continue
+            try:
+                segs = json.loads(r["segments_json"] or "[]")
+            except Exception:
+                segs = []
+            docs.append({"id": r["id"], "title": r["title"], "entities": ents, "segments": segs})
+    finally:
+        conn.close()
     categories = ("people", "places", "dates", "organizations", "terms")
     # key: (category, normalized_name) -> {name, category, raw_variants, docs: {doc_id: ...}, occurrences: [...]}
     agg: Dict[str, Dict[str, Any]] = {}

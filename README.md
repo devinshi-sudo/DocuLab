@@ -1,8 +1,8 @@
-# 史师傅厨房 · DocuLab（v3.9.3）
+# 史师傅厨房 · DocuLab（v3.9.4）
 
 **AI 史料研读工作台 · 原生安装包（macOS / Windows）& 轻量便携版**
 
-> Version 3.9.3 ｜ Release Date: 2026-12-22 ｜ Developed by Devin Shi, with assistance of AI
+> Version 3.9.4 ｜ Release Date: 2026-12-23 ｜ Developed by Devin Shi, with assistance of AI
 
 ---
 
@@ -57,6 +57,15 @@
 
 ## 三、版本更新日志（Changelog）
 
+### v3.9.4（2026-12-23 · 千篇级效率提速与开源社区协作完善）
+- **千篇级文献库性能与内存全面提速（零界面改动）**：
+  - **轻量文献列表接口（`summary=1`）**：切换项目与加载下拉文献列表时仅传输元数据、页数统计与处理状态，点开具体文献时再按需加载全文，显著降低百本～千本专著场景下的切换耗时与浏览器内存占用。
+  - **SQLite 复合索引 + FTS5 全文倒排索引**：为 `documents(project_id, created_at)` 与 `updated_at` 建立索引，引入 Python 标准库原生 **SQLite FTS5** 全文索引表（老库启动自动无损建索引、增删改自动同步），加速中/外文全库检索；跨文献实体汇总改为只查询含实体记录，跳过空实体文献与聊天记录反序列化。
+  - **静态资源 Gzip 预压缩**：本地服务端对 `app.js`、`styles.css` 等前端资源在内存中预压缩 gzip，按浏览器请求头自动下发，传输体积缩减约 75%。
+- **开源社区协作与开发者支持**：
+  - 新增 `CONTRIBUTING.md`（贡献规范、本地校验命令与 AGPL-3.0 高校/机构定制授权说明）、`docs/DEVELOPMENT.md`（架构边界、SQLite 模型与本地 REST API 参考）及 `.github/ISSUE_TEMPLATE/`、`.github/PULL_REQUEST_TEMPLATE.md`。
+  - 扩展 `tests/test_doculab_core.py` 至 12 项全自动回归测试，完整覆盖安全边界、WAL/FTS5、轻量列表与 Gzip 传输。
+
 ### v3.9.3（2026-12-22 · 本地安全加固、SQLite 并发稳定性与自动化回归测试）
 - **本地安全防线全面加固（零界面改动）**：
   - 本地 HTTP 服务新增严格 `Host` 白名单校验与写请求（`POST`/`PUT`/`DELETE`）`Origin`/`Referer` 同源拦截，防止 DNS Rebinding 与外部网页跨站调用本地接口。
@@ -67,6 +76,7 @@
   - 每次启动及自动快照前执行 `PRAGMA quick_check` 完整性校验，确保异常数据库绝不覆盖健康快照；为后端共享缓存补充线程锁保护。
 - **内置零依赖自动化回归测试与 CI**：
   - 新增 `tests/test_doculab_core.py`（纯 Python 标准库 `unittest`），覆盖安全防线、SQLite WAL/分类迁移、Chicago 17th /《历史研究》自动语种引文与 Obsidian 批注导出；接入 GitHub Actions，每次提交与发版打包前自动执行全套回归测试。
+  - 新增开发者与开源协作文档：`CONTRIBUTING.md`（贡献规范与 AGPL-3.0 高校/机构定制授权说明）、`docs/DEVELOPMENT.md`（架构与本地 REST API 参考）以及 GitHub Issue / PR 模板。
 
 ### v3.9.2（2026-12-21 · 文献拖拽归类与严格 Chicago 17th /《历史研究》自动语种引文）
 - **文献列表支持自定义分类与拖拽归类**：
