@@ -332,6 +332,9 @@ DB_PATH = DATA_DIR / "doculab.db"
 def create_db_snapshot(label: str = "pre_update") -> Optional[Path]:
     if not DB_PATH.exists():
         return None
+    ok, _msg = check_db_integrity()
+    if not ok:
+        return None
     backups_dir = DATA_DIR / "backups"
     backups_dir.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d_%H%M%S")
@@ -673,6 +676,21 @@ DEFAULT_PROVIDERS = _PRESETS["providers"]
 DEFAULT_SETTINGS = _PRESETS["settings"]
 
 
+LAST_INTEGRITY_OK: bool = True
+LAST_INTEGRITY_MSG: str = "ok"
+_DB_WAL_INITIALIZED: set = set()
+
+
+def _harden_db_permissions(db_file: Path) -> None:
+    if os.name != "posix":
+        return
+    try:
+        if db_file.exists():
+            os.chmod(db_file, 0o600)
+    except OSError:
+        pass
+
+
 def get_conn() -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -683,7 +701,40 @@ def get_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH), timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 15000;")
+    db_key = str(DB_PATH)
+    if db_key not in _DB_WAL_INITIALIZED:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
+        except Exception:
+            pass
+        _DB_WAL_INITIALIZED.add(db_key)
+        _harden_db_permissions(DB_PATH)
     return conn
+
+
+def check_db_integrity() -> tuple:
+    """Run lightweight SQLite PRAGMA quick_check to detect corruption early."""
+    global LAST_INTEGRITY_OK, LAST_INTEGRITY_MSG
+    if not DB_PATH.exists():
+        LAST_INTEGRITY_OK = True
+        LAST_INTEGRITY_MSG = "ok"
+        return True, "ok"
+    conn = get_conn()
+    try:
+        rows = conn.execute("PRAGMA quick_check;").fetchall()
+        msgs = [str(r[0]) for r in rows if r]
+        ok = len(msgs) == 1 and msgs[0].lower() == "ok"
+        LAST_INTEGRITY_OK = ok
+        LAST_INTEGRITY_MSG = "; ".join(msgs) if msgs else "ok"
+        return ok, LAST_INTEGRITY_MSG
+    except Exception as e:
+        LAST_INTEGRITY_OK = False
+        LAST_INTEGRITY_MSG = str(e)
+        return False, str(e)
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -960,16 +1011,28 @@ def init_db() -> None:
         conn.commit()
     finally:
         conn.close()
+    _harden_db_permissions(DB_PATH)
+    check_db_integrity()
 
 
 def resolve_upload_path(file_relpath: str) -> Optional[Path]:
     if not file_relpath:
         return None
-    p = UPLOADS_DIR / Path(file_relpath).name
-    if p.exists():
+    base_name = Path(str(file_relpath)).name
+    if not base_name or base_name in (".", ".."):
+        return None
+    p = UPLOADS_DIR / base_name
+    if p.exists() and p.is_file():
         return p
-    alt = Path(file_relpath)
-    return alt if alt.exists() else None
+    try:
+        alt = Path(file_relpath).resolve()
+        data_root = DATA_DIR.resolve()
+        uploads_root = UPLOADS_DIR.resolve()
+        if (alt.is_relative_to(uploads_root) or alt.is_relative_to(data_root)) and alt.exists() and alt.is_file():
+            return alt
+    except Exception:
+        pass
+    return None
 
 
 # ---------------- Providers & Settings ----------------
@@ -1022,7 +1085,7 @@ def save_provider(data: Dict[str, Any]) -> Dict[str, Any]:
                     data.get("name", existing["name"]).strip(),
                     data.get("api_type", existing["api_type"]),
                     data.get("base_url", existing["base_url"]).strip(),
-                    data.get("api_key", existing["api_key"]).strip(),
+                    (existing["api_key"] if is_masked_api_key(data.get("api_key", "")) else data.get("api_key", existing["api_key"]).strip()),
                     1 if data.get("enabled", bool(existing["enabled"])) else 0,
                     models_json if "models" in data else existing["models_json"],
                     proxy_mode,
@@ -1055,6 +1118,48 @@ def save_provider(data: Dict[str, Any]) -> Dict[str, Any]:
     finally:
         conn.close()
     return get_provider(pid)
+
+
+_API_KEY_MASK_TOKEN = "••••"
+
+
+def is_masked_api_key(val: Any) -> bool:
+    s = str(val or "").strip()
+    return bool(s and _API_KEY_MASK_TOKEN in s)
+
+
+def mask_api_key(raw_key: Any) -> str:
+    s = str(raw_key or "").strip()
+    if not s:
+        return ""
+    if _API_KEY_MASK_TOKEN in s:
+        return s
+    if len(s) <= 8:
+        return _API_KEY_MASK_TOKEN * 2
+    return f"{s[:3]}{_API_KEY_MASK_TOKEN * 2}{s[-4:]}"
+
+
+def sanitize_provider_for_client(provider: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(provider, dict):
+        return provider
+    out = dict(provider)
+    raw_key = str(out.get("api_key") or "").strip()
+    out["has_api_key"] = bool(raw_key)
+    out["api_key"] = mask_api_key(raw_key)
+    return out
+
+
+def resolve_provider_for_runtime(provider: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """If an incoming provider payload carries a masked api_key, hydrate the real key from SQLite."""
+    if not isinstance(provider, dict):
+        return provider
+    out = dict(provider)
+    incoming_key = str(out.get("api_key") or "").strip()
+    if is_masked_api_key(incoming_key) or (not incoming_key and out.get("has_api_key")):
+        stored = get_provider(str(out.get("id") or ""))
+        if stored:
+            out["api_key"] = stored.get("api_key", "")
+    return out
 
 
 def delete_provider(provider_id: str) -> bool:

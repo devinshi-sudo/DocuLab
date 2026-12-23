@@ -20,12 +20,28 @@ from typing import Any, Dict, Optional, Tuple
 from core import citation_formatter, llm_client, obsidian_exporter, storage, updater
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "3.9.2"
-RELEASE_DATE = "2026-12-21"
+APP_VERSION = "3.9.3"
+RELEASE_DATE = "2026-12-22"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, str]] = {}
+_STATIC_CACHE_LOCK = threading.Lock()
 _SERVICE_ACTIVE = True
 _FILE_SHA256_CACHE: Dict[str, tuple] = {}
+_FILE_SHA256_LOCK = threading.Lock()
+MAX_JSON_BODY_BYTES = 64 * 1024 * 1024
+_ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "worker-src 'self' blob:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'"
+)
 
 
 def _compute_file_sha256(file_path: str) -> str:
@@ -33,7 +49,8 @@ def _compute_file_sha256(file_path: str) -> str:
     if not p.exists() or not p.is_file():
         return ""
     st = p.stat()
-    cached = _FILE_SHA256_CACHE.get(file_path)
+    with _FILE_SHA256_LOCK:
+        cached = _FILE_SHA256_CACHE.get(file_path)
     if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
         return cached[2]
     h = hashlib.sha256()
@@ -44,7 +61,10 @@ def _compute_file_sha256(file_path: str) -> str:
                 break
             h.update(chunk)
     digest = h.hexdigest()
-    _FILE_SHA256_CACHE[file_path] = (st.st_mtime_ns, st.st_size, digest)
+    with _FILE_SHA256_LOCK:
+        if len(_FILE_SHA256_CACHE) >= 512:
+            _FILE_SHA256_CACHE.clear()
+        _FILE_SHA256_CACHE[file_path] = (st.st_mtime_ns, st.st_size, digest)
     return digest
 _CLEAN_PROGRESS: Dict[str, Dict[str, Any]] = {}
 _CLEAN_PROGRESS_LOCK = threading.Lock()
@@ -175,12 +195,50 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def _send_security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", _CSP_HEADER)
+
+    @staticmethod
+    def _extract_hostname(host_or_url: str) -> str:
+        raw = (host_or_url or "").strip()
+        if not raw:
+            return ""
+        if "://" in raw:
+            return (urllib.parse.urlparse(raw).hostname or "").lower()
+        parsed = urllib.parse.urlparse(f"http://{raw}")
+        return (parsed.hostname or "").lower()
+
+    def _check_local_request(self, is_write: bool = False) -> bool:
+        """Block DNS-rebinding Host headers and cross-origin write requests to localhost."""
+        host_hdr = (self.headers.get("Host") or "").strip()
+        if host_hdr:
+            hname = self._extract_hostname(host_hdr)
+            if hname not in _ALLOWED_LOCAL_HOSTS:
+                self._send_json({"error": "Forbidden: invalid Host header"}, 403)
+                return False
+        if is_write:
+            origin_hdr = (self.headers.get("Origin") or "").strip()
+            if origin_hdr:
+                if origin_hdr.lower() == "null" or self._extract_hostname(origin_hdr) not in _ALLOWED_LOCAL_HOSTS:
+                    self._send_json({"error": "Forbidden: cross-origin request blocked"}, 403)
+                    return False
+            else:
+                ref_hdr = (self.headers.get("Referer") or "").strip()
+                if ref_hdr and self._extract_hostname(ref_hdr) not in _ALLOWED_LOCAL_HOSTS:
+                    self._send_json({"error": "Forbidden: cross-origin referer blocked"}, 403)
+                    return False
+        return True
+
     def _send_json(self, data: Any, status: int = 200) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -193,6 +251,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         if filename:
             enc = urllib.parse.quote(filename)
             self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{enc}")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(data)
 
@@ -200,6 +259,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         ln = int(self.headers.get("Content-Length", "0") or "0")
         if ln <= 0:
             return {}
+        if ln > MAX_JSON_BODY_BYTES:
+            raise ValueError(f"请求体超过上限（最大允许 {MAX_JSON_BODY_BYTES // (1024 * 1024)}MB）")
         return json.loads(self.rfile.read(ln).decode("utf-8"))
 
     def _serve_static(self, rel_path: str) -> None:
@@ -250,6 +311,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(length))
         if is_partial:
             self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self._send_security_headers()
         self.end_headers()
         if head_only or length <= 0:
             return
@@ -387,6 +449,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         return self._send_json({"ok": True, "document": storage.get_document(doc_id)})
 
     def do_HEAD(self) -> None:
+        if not self._check_local_request(is_write=False):
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         try:
@@ -406,6 +470,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def do_GET(self) -> None:
+        if not self._check_local_request(is_write=False):
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -436,6 +502,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     "app": "DocuLab",
                     "version": APP_VERSION,
                     "release_date": RELEASE_DATE,
+                    "db_integrity_ok": storage.LAST_INTEGRITY_OK,
                     "developer": DEVELOPER_CREDIT,
                     "os": platform.system(),
                     "data_dir": str(storage.DATA_DIR),
@@ -450,7 +517,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 return self._send_json(info)
 
             if path == "/api/providers":
-                return self._send_json({"providers": storage.list_providers()})
+                return self._send_json({"providers": [storage.sanitize_provider_for_client(p) for p in storage.list_providers()]})
 
             if path == "/api/settings":
                 return self._send_json({"settings": storage.get_settings()})
@@ -653,6 +720,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         threading.Thread(target=_graceful_exit, daemon=True).start()
 
     def do_POST(self) -> None:
+        if not self._check_local_request(is_write=True):
+            return
         global _SERVICE_ACTIVE
         path = urllib.parse.urlparse(self.path).path
         try:
@@ -665,7 +734,10 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/documents/") and path.endswith("/replace-file"):
                 return self._handle_replace_file(path.split("/")[3])
 
-            body = self._read_json()
+            try:
+                body = self._read_json()
+            except ValueError as ve:
+                return self._send_json({"error": str(ve)}, 413)
 
             if path == "/api/service/stop":
                 _SERVICE_ACTIVE = False
@@ -729,12 +801,14 @@ class DocuLabHandler(BaseHTTPRequestHandler):
 
             # ---- Providers ----
             if path == "/api/providers":
-                return self._send_json({"provider": storage.save_provider(body)})
+                saved_p = storage.save_provider(body)
+                return self._send_json({"provider": storage.sanitize_provider_for_client(saved_p)})
 
             if path == "/api/providers/test":
                 prov = body.get("provider") or storage.get_provider(body.get("provider_id", ""))
                 if not prov:
                     return self._send_json({"error": "未找到服务商配置"}, 404)
+                prov = storage.resolve_provider_for_runtime(prov)
                 model_id = (body.get("model_id") or "").strip() or (prov["models"][0]["id"] if prov.get("models") else "")
                 if not model_id:
                     return self._send_json({"ok": False, "message": "请先选择或输入一个用于测试的模型 ID"}, 200)
@@ -745,6 +819,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 prov = body.get("provider") or storage.get_provider(body.get("provider_id", ""))
                 if not prov:
                     return self._send_json({"error": "未找到服务商配置"}, 404)
+                prov = storage.resolve_provider_for_runtime(prov)
                 models = llm_client.fetch_remote_models(prov, net_opts=_get_net_opts(body.get("net_opts"), provider=prov))
                 return self._send_json({"models": models})
 
@@ -1568,9 +1643,14 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(e)}, 500)
 
     def do_PUT(self) -> None:
+        if not self._check_local_request(is_write=True):
+            return
         path = urllib.parse.urlparse(self.path).path
         try:
-            body = self._read_json()
+            try:
+                body = self._read_json()
+            except ValueError as ve:
+                return self._send_json({"error": str(ve)}, 413)
             if path.startswith("/api/projects/") and path.endswith("/folders"):
                 pid = path.split("/")[3]
                 try:
@@ -1598,6 +1678,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(e)}, 500)
 
     def do_DELETE(self) -> None:
+        if not self._check_local_request(is_write=True):
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)

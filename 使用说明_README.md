@@ -1,8 +1,8 @@
-# 史师傅厨房 · DocuLab（v3.9.2）
+# 史师傅厨房 · DocuLab（v3.9.3）
 
 **AI 史料研读工作台 · 原生安装包（macOS / Windows）& 轻量便携版**
 
-> Version 3.9.2 ｜ Release Date: 2026-12-21 ｜ Developed by Devin Shi, with assistance of AI
+> Version 3.9.3 ｜ Release Date: 2026-12-22 ｜ Developed by Devin Shi, with assistance of AI
 
 ---
 
@@ -56,6 +56,17 @@
 ---
 
 ## 三、版本更新日志（Changelog）
+
+### v3.9.3（2026-12-22 · 本地安全加固、SQLite 并发稳定性与自动化回归测试）
+- **本地安全防线全面加固（零界面改动）**：
+  - 本地 HTTP 服务新增严格 `Host` 白名单校验与写请求（`POST`/`PUT`/`DELETE`）`Origin`/`Referer` 同源拦截，防止 DNS Rebinding 与外部网页跨站调用本地接口。
+  - 全站统一附加 `Content-Security-Policy`（CSP）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 安全响应头，并移除前端仅存的 1 处内联 `onclick` 实现完全 CSP 合规。
+  - **API Key 前端脱敏**：`/api/providers` 仅向浏览器返回脱敏掩码（如 `sk-••••••••1234`）与配置状态，真实密钥仅保存在本地 SQLite 与后端运行时，修改其他配置不覆盖原密钥；收紧上传路径边界防路径穿越、限制异常超大 JSON 请求体，并在 macOS/Linux 上为 `doculab.db` 设置仅当前用户可读写的 `0600` 权限。
+- **SQLite 并发稳定性与健康快照门禁**：
+  - 统一启用 `PRAGMA journal_mode = WAL`、`PRAGMA synchronous = NORMAL` 与 `busy_timeout = 15000`，消除后台查书目、前台自动保存与批量识别并发写入时的锁库风险。
+  - 每次启动及自动快照前执行 `PRAGMA quick_check` 完整性校验，确保异常数据库绝不覆盖健康快照；为后端共享缓存补充线程锁保护。
+- **内置零依赖自动化回归测试与 CI**：
+  - 新增 `tests/test_doculab_core.py`（纯 Python 标准库 `unittest`），覆盖安全防线、SQLite WAL/分类迁移、Chicago 17th /《历史研究》自动语种引文与 Obsidian 批注导出；接入 GitHub Actions，每次提交与发版打包前自动执行全套回归测试。
 
 ### v3.9.2（2026-12-21 · 文献拖拽归类与严格 Chicago 17th /《历史研究》自动语种引文）
 - **文献列表支持自定义分类与拖拽归类**：

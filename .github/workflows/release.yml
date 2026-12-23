@@ -7,15 +7,29 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v3.9.2)'
+        description: 'Release tag (e.g. v3.9.3)'
         required: true
-        default: 'v3.9.2'
+        default: 'v3.9.3'
 
 permissions:
   contents: write
 
 jobs:
+  test-before-release:
+    name: Automated Regression Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Run unittest regression suite
+        run: python3 -m unittest discover -s tests -v
+
   build-macos-arm64:
+    needs: [test-before-release]
     name: macOS Apple Silicon (.dmg)
     runs-on: macos-15
     steps:
@@ -36,6 +50,7 @@ jobs:
           path: dist/DocuLab-*-macOS-AppleSilicon.dmg
 
   build-macos-intel:
+    needs: [test-before-release]
     name: macOS Intel (.dmg)
     runs-on: macos-15-intel
     continue-on-error: true
@@ -57,6 +72,7 @@ jobs:
           path: dist/DocuLab-*-macOS-Intel.dmg
 
   build-windows:
+    needs: [test-before-release]
     name: Windows Installer (Setup.exe)
     runs-on: windows-latest
     steps:
@@ -74,7 +90,7 @@ jobs:
         shell: pwsh
         run: |
           $srv = Get-Content -Raw -Encoding UTF8 core/server.py
-          $ver = if ($srv -match 'APP_VERSION\s*=\s*["'']([^"'']+)["'']') { $Matches[1] } else { '3.9.2' }
+          $ver = if ($srv -match 'APP_VERSION\s*=\s*["'']([^"'']+)["'']') { $Matches[1] } else { '3.9.3' }
           iscc "/DMyAppVersion=$ver" build/installer_windows.iss
       - name: Upload Setup.exe artifact
         uses: actions/upload-artifact@v6
@@ -83,6 +99,7 @@ jobs:
           path: dist/DocuLab-*-Windows-Setup.exe
 
   build-portable:
+    needs: [test-before-release]
     name: Portable Source Archive (.zip)
     runs-on: ubuntu-latest
     steps:
@@ -97,7 +114,7 @@ jobs:
           root = Path(".")
           srv = (root / "core/server.py").read_text(encoding="utf-8")
           m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', srv)
-          ver = m.group(1) if m else "3.9.2"
+          ver = m.group(1) if m else "3.9.3"
           out_dir = root / "dist"
           out_dir.mkdir(exist_ok=True)
           out_zip = out_dir / f"DocuLab-v{ver}-Portable-Mac-Win.zip"

@@ -1,0 +1,32 @@
+name: Automated Tests & Syntax Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Python unittest & JS/CSS Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Python bytecode compile check
+        run: python3 -m compileall -q core build tests
+      - name: Frontend JS syntax & CSS brace check
+        run: |
+          node --check web/app.js
+          python3 -c 'from pathlib import Path; s = Path("web/styles.css").read_text(encoding="utf-8"); assert s.count("{") == s.count("}"), "CSS brace mismatch"'
+      - name: Run unittest regression suite
+        run: python3 -m unittest discover -s tests -v

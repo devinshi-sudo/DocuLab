@@ -408,7 +408,7 @@ function isProviderReady(p) {
   if (p.id === "ollama") return true;
   if (p.api_type === "mineru" && p.base_url && !p.base_url.toLowerCase().includes("mineru.net")) return true;
   if (p.api_type === "paddleocr" && p.base_url && !p.base_url.toLowerCase().includes("aistudio-app.com") && !p.base_url.toLowerCase().includes("/ocr/jobs")) return Boolean(p.base_url.trim());
-  return Boolean(p.api_key && p.api_key.trim());
+  return Boolean(p.has_api_key || (p.api_key && p.api_key.trim()));
 }
 
 function isOcrOnlyProvider(p) {
@@ -4180,7 +4180,7 @@ async function saveAndActivateCurrentProvider(forceEnable = false, testedModelId
   const apiType = $("#provApiType").value;
   const proxyMode = $("#provProxyMode") ? $("#provProxyMode").value : (p.proxy_mode || "inherit");
   const customProxy = $("#provCustomProxy") ? $("#provCustomProxy").value.trim() : (p.custom_proxy || "");
-  const hadKeyBefore = Boolean((p.api_key || "").trim());
+  const hadKeyBefore = Boolean(p.has_api_key || (p.api_key || "").trim());
   const enabled = forceEnable
     ? true
     : (!hadKeyBefore && Boolean(apiKey) && !p.enabled)
@@ -4198,7 +4198,7 @@ async function saveAndActivateCurrentProvider(forceEnable = false, testedModelId
 
   let switched = false;
   const saved = state.providers.find((x) => x.id === p.id);
-  if (saved && saved.enabled && (saved.api_key || saved.id === "ollama" || (saved.api_type === "mineru" && saved.base_url && !saved.base_url.toLowerCase().includes("mineru.net"))) && saved.models && saved.models.length) {
+  if (saved && saved.enabled && (saved.has_api_key || saved.api_key || saved.id === "ollama" || (saved.api_type === "mineru" && saved.base_url && !saved.base_url.toLowerCase().includes("mineru.net"))) && saved.models && saved.models.length) {
     const curOcr = state.providers.find((x) => x.id === state.settings.ocr_provider_id);
     const curTr = state.providers.find((x) => x.id === state.settings.translate_provider_id);
     const updates = {};
@@ -8232,7 +8232,7 @@ function initV36Features() {
           const segs = d.segments || [];
           const noted = segs.filter((s) => (s.user_note || "").trim()).length;
           htmlParts.push(
-            `<div class="bib-item-row" style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;background:var(--surface-tint);margin-bottom:6px;cursor:pointer;" onclick="switchView('workbench');selectDocument('${escapeHtml(d.id)}')">` +
+            `<div class="bib-item-row" data-docid="${escapeHtml(d.id)}" style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;background:var(--surface-tint);margin-bottom:6px;cursor:pointer;">` +
             `<div><strong>${escapeHtml(d.title)}</strong> <span style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(d.era || "")}</span></div>` +
             `<span style="font-size:11.5px;color:var(--text-muted);">已处理 ${segs.length} 页${noted ? ` · ${noted} 条笔记` : ""}</span>` +
             `</div>`
@@ -8240,6 +8240,15 @@ function initV36Features() {
         });
       }
       listEl.innerHTML = htmlParts.join("") || `<div style="padding:16px;color:var(--text-muted);text-align:center;">当前项目暂无文献</div>`;
+      listEl.querySelectorAll(".bib-item-row[data-docid]").forEach((row) => {
+        row.addEventListener("click", () => {
+          const did = row.dataset.docid;
+          if (did) {
+            switchView("workbench");
+            selectDocument(did);
+          }
+        });
+      });
     });
   }
 
