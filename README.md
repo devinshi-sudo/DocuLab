@@ -2,17 +2,26 @@
 
 **4.0.0-XMU.1** · 基于 [DocuLab v4.0.0](https://github.com/devinshi-sudo/DocuLab/releases/tag/v4.0.0) 改编
 
-[下载厦大版安装包](https://box.xmu.edu.cn/share/0e357d2a618febc58136a39318) · [查看新版源码](./DocuLab-XMU-4.0.0-source) · [从源码运行](./DocuLab-XMU-4.0.0-source/README.md)
+[查看 4.0.0 厦大版源码](./DocuLab-XMU-4.0.0-source) · [Python 运行与模型配置说明](./DocuLab-XMU-4.0.0-source/README.md) · [厦门大学云盘](https://box.xmu.edu.cn/share/0e357d2a618febc58136a39318)
 
 原版由 Devin Shi 开发，厦大专用版由 [DaDa-032](https://github.com/DaDa-032) 改编与维护。
+
+## 从 Python 源码启动
+
+下载并解压 `xmu` 分支，打开 [`DocuLab-XMU-4.0.0-source`](./DocuLab-XMU-4.0.0-source)，进入相应的系统目录，在该目录打开终端。请使用 Python 3.11 或更高版本。
+
+| 系统 | 源码目录 | 启动命令 |
+| --- | --- | --- |
+| macOS | [史师傅厨房-厦大专用版-Mac](./DocuLab-XMU-4.0.0-source/史师傅厨房-厦大专用版-Mac) | `python3 -B DocuLab.py` |
+| Windows | [史师傅厨房-厦大专用版-Windows](./DocuLab-XMU-4.0.0-source/史师傅厨房-厦大专用版-Windows) | `py -3 -B -X utf8 DocuLab.py` |
+
+启动后浏览器会自动打开工作台。本分支仅提供 Python 版源码和说明。使用本地 OCR 前，请按[模型配置说明](./DocuLab-XMU-4.0.0-source/README.md)准备模型和推理环境。
 
 ## 本次更新
 
 - **论文写作**。在项目里新建论文，从「史料仓库」调取高亮、批注和笔记，插入脚注后可回到原页核对引文。支持三线表、插图和带脚注的 Word 文稿导出。
-- **书库与检索**。可拖拽整理文献文件夹，支持全文检索和批量任务中断恢复。本次也合入了 v3.9.1 至 v3.9.4 的引注、Obsidian 同步和本地服务安全更新。
+- **书库与检索**。可拖拽整理文献文件夹，支持全文检索和批量任务中断恢复。同步更新了引注格式、Obsidian 同步和本地服务安全设置。
 - **厦大模型与本机识别**。继续支持南强智枢和 MiniCPM-OCR。论文润色和英译沿用「翻译与研读模型」的设置。
-
-本分支的厦大版代码在 [`DocuLab-XMU-4.0.0-source`](./DocuLab-XMU-4.0.0-source) 目录。根目录的 `DocuLab.py` 和启动脚本属于原版。
 
 ## 一、软件下载
 
@@ -48,7 +57,7 @@
 
 ### 2. 集成本地 OCR 模型
 
-内置由 OpenBMB 发布的 MiniCPM-OCR 1.0 模型，支持在本机进行文字识别。
+云盘安装包内置 OpenBMB 发布的 MiniCPM-OCR 1.0 模型。从源码运行时，可单独下载模型进行本机文字识别。
 
 使用本地 OCR 时，无须将待识别的文献图像上传至第三方 OCR 服务。
 
