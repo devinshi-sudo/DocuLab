@@ -2,20 +2,22 @@
 
 **4.0.0-XMU.1** · 基于 [DocuLab v4.0.0](https://github.com/devinshi-sudo/DocuLab/releases/tag/v4.0.0) 改编
 
-[查看 4.0.0 厦大版源码](./DocuLab-XMU-4.0.0-source) · [Python 运行与模型配置说明](./DocuLab-XMU-4.0.0-source/README.md) · [厦门大学云盘](https://box.xmu.edu.cn/share/0e357d2a618febc58136a39318)
+[Mac 源码](./史师傅厨房-厦大专用版-Mac) · [Windows 源码](./史师傅厨房-厦大专用版-Windows) · [本地 OCR 配置](#本地-ocr-配置) · [厦门大学云盘](https://box.xmu.edu.cn/share/0e357d2a618febc58136a39318)
 
-原版由 Devin Shi 开发，厦大专用版由 [DaDa-032](https://github.com/DaDa-032) 改编与维护。
+原版由 Devin Shi 开发，厦大专用版由 [DaDa-032](https://github.com/DaDa-032) 改编与维护。本版对应[原版提交 dfbc2d3](https://github.com/devinshi-sudo/DocuLab/commit/dfbc2d3ce87a150312036813332bb9b2c51eeeef)。
 
 ## 从 Python 源码启动
 
-下载并解压 `xmu` 分支，打开 [`DocuLab-XMU-4.0.0-source`](./DocuLab-XMU-4.0.0-source)，进入相应的系统目录，在该目录打开终端。请使用 Python 3.11 或更高版本。
+下载并解压 `xmu` 分支，打开含有 `README.md` 和 `model.py` 的项目根目录。按操作系统进入下表中的源码目录，在该目录打开终端，使用 Python 3.11 或更高版本运行启动命令。请保留目录内的 `core` 和 `web` 文件夹。
 
 | 系统 | 源码目录 | 启动命令 |
 | --- | --- | --- |
-| macOS | [史师傅厨房-厦大专用版-Mac](./DocuLab-XMU-4.0.0-source/史师傅厨房-厦大专用版-Mac) | `python3 -B DocuLab.py` |
-| Windows | [史师傅厨房-厦大专用版-Windows](./DocuLab-XMU-4.0.0-source/史师傅厨房-厦大专用版-Windows) | `py -3 -B -X utf8 DocuLab.py` |
+| macOS | [史师傅厨房-厦大专用版-Mac](./史师傅厨房-厦大专用版-Mac) | `python3 -B DocuLab.py` |
+| Windows | [史师傅厨房-厦大专用版-Windows](./史师傅厨房-厦大专用版-Windows) | `py -3 -B -X utf8 DocuLab.py` |
 
-启动后浏览器会自动打开工作台。本分支仅提供 Python 版源码和说明。使用本地 OCR 前，请按[模型配置说明](./DocuLab-XMU-4.0.0-source/README.md)准备模型和推理环境。
+浏览器会自动打开工作台，默认地址为 `http://127.0.0.1:18765`。首次启动时选择 OCR 引擎和翻译与研读模型。退出时回到终端按 Ctrl+C。
+
+本分支仅提供 Python 版源码和说明，未附带安装包、模型权重或推理环境。使用远程服务可直接启动。要在本机识别文字，请先阅读[本地 OCR 配置](#本地-ocr-配置)。
 
 ## 本次更新
 
@@ -37,7 +39,7 @@
 - 安装包内置 Python 运行环境及 MiniCPM-OCR 1.0 模型。
 - 无须自行安装 Python 或单独下载模型权重。
 - Windows 首次使用本地 OCR 时，可能需要联网安装推理组件。
-- 详细操作方法请参阅随软件提供的使用说明。
+- 详细操作方法请参阅[厦大专用版使用说明](./史师傅厨房_厦大专用版_使用说明.html)，下载后用浏览器打开。
 
 **请使用上方厦门大学云盘中的安装包。GitHub 右侧 Releases 提供的是原版软件。**
 
@@ -127,29 +129,79 @@
 
 ---
 
-## 五、源代码与模型下载
+## 五、源码部署与测试
 
-### [查看厦大专用版完整应用源码](./DocuLab-XMU-4.0.0-source)
+### 本地 OCR 配置
 
-该目录提供 Mac 和 Windows 的 Python 源码、工作台所需的网页文件、启动脚本、测试和说明。请保留各平台目录内的 `core` 和 `web` 文件夹。
+使用厦门大学云盘完整安装包的用户无需重复下载模型。以下操作适用于 Python 源码版。下载模型和配置推理环境时，请从项目根目录（含 [model.py](./model.py)）开始。
 
-**新版源码目录不含安装包、打包脚本、模型权重、Python 运行环境或第三方推理依赖。**
+仅使用远程服务可跳过模型下载。选择 OpenBMB 发布的 **MiniCPM-OCR-1.0 原始 BF16 版**，权重约 2.4 GiB。DSpark 辅助模型和 GGUF 量化文件不能替代该权重。请查阅模型仓库中的许可与说明。
 
-从源码部署软件的用户，如需使用本地 OCR 功能，请自行下载 MiniCPM-OCR 1.0 原始模型。
+- [ModelScope 国内下载](https://modelscope.cn/models/OpenBMB/MiniCPM-OCR-1.0) · 在文件列表下载下列八项，放在同一文件夹中。
+- [Hugging Face 文件列表](https://huggingface.co/openbmb/MiniCPM-OCR-1.0/tree/main) · 也可使用下方脚本自动下载并比对本次发行文件的 SHA-256。
 
-| 下载渠道 | 模型地址 |
-| --- | --- |
-| ModelScope 魔搭社区 | [OpenBMB/MiniCPM-OCR-1.0](https://modelscope.cn/models/OpenBMB/MiniCPM-OCR-1.0) |
-| Hugging Face | [openbmb/MiniCPM-OCR-1.0](https://huggingface.co/openbmb/MiniCPM-OCR-1.0) |
+- `chat_template.jinja`
+- `config.json`
+- `generation_config.json`
+- `model.safetensors`
+- `preprocessor_config.json`
+- `processor_config.json`
+- `tokenizer.json`
+- `tokenizer_config.json`
 
-模型权重约为 2.4 GiB。请下载原始 BF16 版本。
+自动下载时，在项目根目录按系统执行以下命令。下载工具需要 Python 3.11 或更高版本。
 
-模型下载、校验和运行环境配置详见以下文件。
+**Mac**（终端）
 
-- [源码部署与模型配置说明](./DocuLab-XMU-4.0.0-source/README.md)
-- [模型下载与校验脚本](./DocuLab-XMU-4.0.0-source/model.py)
+```bash
+python3 -m venv .fetch
+.fetch/bin/python -m pip install huggingface_hub
+.fetch/bin/python model.py --download ./MiniCPM-OCR-1.0
+```
 
-直接使用厦门大学云盘安装包的用户无须重复下载模型。
+**Windows**（PowerShell）
+
+```powershell
+py -3 -m venv .fetch
+.\.fetch\Scripts\python.exe -m pip install huggingface_hub
+.\.fetch\Scripts\python.exe model.py --download .\MiniCPM-OCR-1.0
+```
+
+手动下载也可校验。把文件放进根目录下的 MiniCPM-OCR-1.0 文件夹，在 Mac 执行 `python3 model.py MiniCPM-OCR-1.0`，Windows 执行 `py -3 model.py MiniCPM-OCR-1.0`。八项均为 OK 即与发行版匹配。MISSING 表示缺文件，DIFF 表示内容不同，请检查下载是否完整及仓库版本。脚本读取上游当前文件，若上游更新，请按 [model-sha256.json](./model-sha256.json) 核对历史版本。
+
+### 配置推理环境
+
+请在项目根目录重新打开终端，按所用平台配置。
+
+#### macOS 14 及以上，Apple 芯片
+
+`史师傅厨房-厦大专用版-Mac` 为 Mac 目录。如果从网页下载的脚本没有执行权限，可进入该目录执行 `chmod +x 启动_厦大专用版.command`。仅运行工作台可进入该目录执行 `python3 -B DocuLab.py`。本地 OCR 建议使用 Python 3.13，发行时的依赖版本见 [mac-packages.json](./mac-packages.json)。无内置 runtime 时，使用下列环境变量指向已校验的模型目录及解释器。
+
+```bash
+python3.13 -m venv .ocr
+.ocr/bin/python -m pip install torch==2.15.0 torchvision==0.29.2 transformers==5.27.1 pillow==13.0.0 numpy==2.5.5
+export DOCULAB_MINICPM_MODEL="$PWD/MiniCPM-OCR-1.0"
+export DOCULAB_MINICPM_PYTHON="$PWD/.ocr/bin/python"
+cd "史师傅厨房-厦大专用版-Mac"
+"$DOCULAB_MINICPM_PYTHON" -B DocuLab.py
+```
+
+使用环境变量时，请保持 Mac 目录内无 runtime 和 models/MiniCPM-OCR-1.0 目录。若使用内置环境，模型与 runtime 必须同时就位。
+
+#### Windows x64
+
+在 `史师傅厨房-厦大专用版-Windows` 内执行 `py -3 -X utf8 DocuLab.py` 可启动工作台。使用本地 OCR 时需补齐以下目录，单独运行系统 Python 无法替代内置推理解释器。
+
+1. 把校验后的 MiniCPM-OCR-1.0 文件夹复制到 Windows 目录下的 models 中，确认路径为 `models/MiniCPM-OCR-1.0/model.safetensors`，中间不要多套一层目录。
+2. 从 [Python 官方 Windows 下载页](https://www.python.org/downloads/windows/) 取 Python 3.14 的 Windows embeddable package (64-bit)，在 Windows 目录下解压为 runtime，确认存在 `runtime/python.exe`。把项目根目录的 [python314._pth](./python314._pth) 复制到 runtime 中替换同名文件。
+3. 在 Windows 目录用已安装 pip 的系统 Python 执行 `py -3 -m pip install --target runtime/pip_lib pip==26.0.1`。也可直接复用相同版本完整安装包的 runtime 和 models 两个目录。
+4. 双击启动批处理。首次选用 MiniCPM 时按界面提示联网准备推理组件，具体依赖见 [core/windows_runtime.py](./史师傅厨房-厦大专用版-Windows/core/windows_runtime.py)。
+
+### 运行测试
+
+进入对应的 Mac 或 Windows 源码目录，运行 `python3 -B -m unittest discover -s tests -p "test_doculab_core.py"`、`python3 -B -m unittest discover -s tests -p "test_xmu.py"` 和 `node tests/welcome.js`。Windows 可将 `python3` 换成 `py -3`。在 Windows 备齐模型和 runtime 后，运行 `py -3 -B -m unittest discover -s tests` 可额外检查内置解释器。真实 OCR 测试还需要对应设备和推理依赖。
+
+请勿公开个人密钥、配置文件、文献库或数据库备份。
 
 ---
 
