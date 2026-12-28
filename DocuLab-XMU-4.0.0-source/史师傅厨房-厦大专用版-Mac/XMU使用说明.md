@@ -4,6 +4,8 @@
 
 4.0 新增「论文写作」。选择项目后新建论文，可从「史料仓库」引用批注和笔记，核对原页，插入三线表或图片，再导出带脚注的 Word 文稿。AI 润色和英译使用当前翻译与研读模型。
 
+从源码启动时，请在本目录执行 `python3 -B DocuLab.py`。本机 OCR 环境配置见[源码说明](../README.md)。以下关于安装和预装组件的说明适用于云盘完整包。
+
 本版基于 DocuLab 4.0.0 修改，保留原作者署名和项目许可。适用于 Apple 芯片 Mac，随附的 PyTorch 运行环境要求 macOS 14 或更高版本。此包未做 Apple 开发者签名和公证。
 
 ## 启动与分享
@@ -53,4 +55,4 @@ Mac App 版请解压 ZIP，将「史师傅厨房-厦大专用版.app」拖入「
 - [厦门大学图书馆的接口配置说明](https://library.xmu.edu.cn/info/6591/16079745.htm)
 - [厦门大学新闻网的模型说明](https://news.xmu.edu.cn/info/1003/542802.htm)
 - [OpenBMB MiniCPM-OCR](https://github.com/OpenBMB/MiniCPM-OCR)。模型卡及许可见 models/MiniCPM-OCR-1.0。依赖版本见 runtime/packages.json，运行库许可随包保留。
-- 维护者可以在源目录运行 python3 -B -m unittest discover -s tests。设置 REAL_OCR=1 会额外加载真实模型。源码开发环境可通过 DOCULAB_MINICPM_PYTHON 和 DOCULAB_MINICPM_MODEL 指定解释器和模型路径。构建完整包时，先在已安装上述依赖的 macOS arm64 Conda Python 3.13 虚拟环境执行 build/prepare_minicpm_mac.py 并传入模型目录，再运行 bash build/stage_xmu.sh。
+- 维护者可以在源目录运行 python3 -B -m unittest discover -s tests。设置 REAL_OCR=1 会额外加载真实模型。源码开发环境可通过 DOCULAB_MINICPM_PYTHON 和 DOCULAB_MINICPM_MODEL 指定解释器和模型路径。
