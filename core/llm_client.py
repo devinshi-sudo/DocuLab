@@ -18,6 +18,13 @@ import re
 import shutil
 import ssl
 import subprocess
+import sys
+
+_WIN_SUBPROC_KWARGS = (
+    {"creationflags": subprocess.CREATE_NO_WINDOW}
+    if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW")
+    else {}
+)
 import tempfile
 import ipaddress
 import time
@@ -155,6 +162,7 @@ def _curl_request(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=timeout + 5,
+        **_WIN_SUBPROC_KWARGS,
     )
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
@@ -659,7 +667,7 @@ def _http_raw_bytes(
                     for k, v in req_headers.items():
                         cmd.extend(["-H", f"{k}: {v}"])
                     cmd.append(url)
-                    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_WIN_SUBPROC_KWARGS)
                     t0 = time.time()
                     total_len = 0
                     while proc.poll() is None:
@@ -726,7 +734,7 @@ def _http_raw_bytes(
             if data is not None:
                 cmd.extend(["--data-binary", "@-"])
             cmd.append(url)
-            proc = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout + 10)
+            proc = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout + 10, **_WIN_SUBPROC_KWARGS)
             if proc.returncode != 0:
                 err_txt = proc.stderr.decode("utf-8", errors="replace").strip()
                 raise ConnectionError(err_txt or f"curl 错误码 {proc.returncode}")
@@ -1285,7 +1293,7 @@ def _extract_mineru4_pages_from_doc(doc_obj: Any, start_page: int = 1) -> List[D
         psize = pg.get("page_size") or pg.get("size") or []
         pw = float(psize[0]) if isinstance(psize, (list, tuple)) and len(psize) >= 2 else float(pg.get("width") or 0)
         ph = float(psize[1]) if isinstance(psize, (list, tuple)) and len(psize) >= 2 else float(pg.get("height") or 0)
-        blocks = pg.get("blocks") or pg.get("para_blocks") or pg.get("preproc_blocks") or []
+        blocks = pg.get("preproc_blocks") or pg.get("blocks") or pg.get("para_blocks") or []
         texts: List[str] = []
         page_blks: List[Dict[str, Any]] = []
         if isinstance(blocks, list):
@@ -1323,17 +1331,18 @@ def _extract_pages_from_mineru_zip(zip_bytes: bytes, start_page: int = 1) -> Lis
     base_page = max(1, int(start_page or 1))
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         names = zf.namelist()
-        # 1. MinerU Cloud / 3.x content_list.json
+        # 1. Strict physical-page middle.json / middle_json.json / *_middle.json (avoids Cloud cross-page paragraph merging)
         for n in names:
-            if n.endswith("_content_list.json") or n.endswith("content_list.json"):
+            low_n = n.lower()
+            if low_n.endswith("middle_json.json") or low_n.endswith("_middle.json") or low_n.endswith("/middle.json") or low_n == "middle.json":
                 try:
-                    cl = json.loads(zf.read(n).decode("utf-8", errors="replace"))
-                    pages = _group_mineru_content_list_by_page(cl, start_page=base_page)
+                    mj = json.loads(zf.read(n).decode("utf-8", errors="replace"))
+                    pages = _extract_mineru4_pages_from_doc(mj, start_page=base_page)
                     if pages:
                         return pages
                 except Exception:
                     pass
-        # 2. MinerU 4.x structured_content.json
+        # 2. MinerU 4.x structured_content.json (strict per-page)
         for n in names:
             low_n = n.lower()
             if low_n.endswith("structured_content.json"):
@@ -1344,13 +1353,12 @@ def _extract_pages_from_mineru_zip(zip_bytes: bytes, start_page: int = 1) -> Lis
                         return pages
                 except Exception:
                     pass
-        # 3. MinerU 4.x middle_json.json / *_middle.json
+        # 3. Fallback: MinerU Cloud / 3.x content_list.json
         for n in names:
-            low_n = n.lower()
-            if low_n.endswith("middle_json.json") or low_n.endswith("_middle.json"):
+            if n.endswith("_content_list.json") or n.endswith("content_list.json"):
                 try:
-                    mj = json.loads(zf.read(n).decode("utf-8", errors="replace"))
-                    pages = _extract_mineru4_pages_from_doc(mj, start_page=base_page)
+                    cl = json.loads(zf.read(n).decode("utf-8", errors="replace"))
+                    pages = _group_mineru_content_list_by_page(cl, start_page=base_page)
                     if pages:
                         return pages
                 except Exception:
@@ -1396,7 +1404,7 @@ def _http_post_binary_with_status(
                 for k, v in req_headers.items():
                     cmd.extend(["-H", f"{k}: {v}"])
                 cmd.extend(["--data-binary", "@-", url])
-                proc = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout + 15)
+                proc = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout + 15, **_WIN_SUBPROC_KWARGS)
                 if proc.returncode != 0:
                     err = proc.stderr.decode("utf-8", errors="replace").strip()
                     raise ConnectionError(err or f"curl 错误码 {proc.returncode}")

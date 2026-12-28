@@ -217,7 +217,7 @@ def _move_to_trash(target: Path) -> str:
                 "Add-Type -AssemblyName Microsoft.VisualBasic; "
                 f"[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
             )
-        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=30)
+        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=30, **({"creationflags": subprocess.CREATE_NO_WINDOW} if hasattr(subprocess, "CREATE_NO_WINDOW") else {}))
         if res.returncode == 0 and not resolved.exists():
             return "windows_recycle_bin"
         raise ValueError(f"无法将文件移入 Windows 回收站，已中止清理以保护数据：{res.stderr.strip() or '未知错误'}")
@@ -1781,8 +1781,7 @@ def list_documents_summary(project_id: Optional[str] = None) -> List[Dict[str, A
             "source_lang, target_lang, era, source_citation, bib_json, custom_folder, "
             "last_synced_at, created_at, updated_at, "
             "CASE WHEN segments_json IS NOT NULL AND segments_json != '[]' AND segments_json != '' "
-            "THEN json_array_length(segments_json) ELSE 0 END AS segment_count, "
-            "CASE WHEN INSTR(COALESCE(segments_json, ''), '\"user_note\"') > 0 THEN segments_json ELSE '' END AS _noted_probe"
+            "THEN segments_json ELSE '' END AS _segs_probe"
         )
         if project_id:
             rows = conn.execute(
@@ -1796,14 +1795,17 @@ def list_documents_summary(project_id: Optional[str] = None) -> List[Dict[str, A
         res: List[Dict[str, Any]] = []
         for r in rows:
             item = dict(r)
-            probe = item.pop("_noted_probe", "") or ""
+            probe = item.pop("_segs_probe", "") or ""
+            seg_cnt = 0
             noted_cnt = 0
             if probe:
                 try:
                     segs = json.loads(probe)
                     if isinstance(segs, list):
+                        seg_cnt = len(segs)
                         noted_cnt = sum(1 for s in segs if isinstance(s, dict) and str(s.get("user_note") or "").strip())
                 except Exception:
+                    seg_cnt = 0
                     noted_cnt = 0
             try:
                 bib_raw = json.loads(item.pop("bib_json", "{}") or "{}")
@@ -1815,7 +1817,6 @@ def list_documents_summary(project_id: Optional[str] = None) -> List[Dict[str, A
             item["has_file"] = bool(resolved)
             item["last_synced_at"] = item.get("last_synced_at") or 0
             item["custom_folder"] = item.get("custom_folder") or ""
-            seg_cnt = int(item.get("segment_count") or 0)
             item["segment_count"] = seg_cnt
             item["noted_count"] = noted_cnt
             item["is_processed"] = seg_cnt > 0

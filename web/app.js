@@ -1,3 +1,85 @@
+
+// ==================== Unified Theme-Aware Dialog (replaces native confirm/prompt) ====================
+window.DocuLabDialog = (() => {
+  let activeResolve = null;
+
+  function _open({ mode, title, message, defaultValue = "", okText = "确定", cancelText = "取消" }) {
+    const backdrop = document.getElementById("doculabDialogModal");
+    const titleEl = document.getElementById("dlDialogTitle");
+    const msgEl = document.getElementById("dlDialogMsg");
+    const inpEl = document.getElementById("dlDialogInput");
+    const okBtn = document.getElementById("dlDialogOk");
+    const cancelBtn = document.getElementById("dlDialogCancel");
+    if (!backdrop || !msgEl || !okBtn || !cancelBtn) {
+      return Promise.resolve(mode === "prompt" ? window.prompt(message, defaultValue) : window.confirm(message));
+    }
+    if (activeResolve) {
+      const prev = activeResolve;
+      activeResolve = null;
+      prev(mode === "prompt" ? null : false);
+    }
+    if (titleEl) titleEl.textContent = title || (mode === "prompt" ? "请输入" : "确认操作");
+    msgEl.textContent = message || "";
+    okBtn.textContent = okText;
+    cancelBtn.textContent = cancelText;
+    if (mode === "prompt") {
+      inpEl.classList.remove("hidden");
+      inpEl.value = defaultValue == null ? "" : String(defaultValue);
+    } else {
+      inpEl.classList.add("hidden");
+      inpEl.value = "";
+    }
+    backdrop.classList.remove("hidden");
+
+    return new Promise((resolve) => {
+      activeResolve = resolve;
+      const cleanup = (val) => {
+        backdrop.classList.add("hidden");
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        backdrop.removeEventListener("click", onBackdrop);
+        document.removeEventListener("keydown", onKey, true);
+        if (activeResolve === resolve) activeResolve = null;
+        resolve(val);
+      };
+      const onOk = () => cleanup(mode === "prompt" ? inpEl.value : true);
+      const onCancel = () => cleanup(mode === "prompt" ? null : false);
+      const onBackdrop = (e) => { if (e.target === backdrop) onCancel(); };
+      const onKey = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onCancel(); }
+        else if (e.key === "Enter" && (mode === "prompt" || document.activeElement === okBtn)) {
+          e.preventDefault(); e.stopPropagation(); onOk();
+        }
+      };
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      backdrop.addEventListener("click", onBackdrop);
+      document.addEventListener("keydown", onKey, true);
+      setTimeout(() => {
+        if (mode === "prompt") { inpEl.focus(); inpEl.select(); }
+        else okBtn.focus();
+      }, 20);
+    });
+  }
+
+  return {
+    confirm(message, opts = {}) {
+      return _open({ mode: "confirm", message, ...opts });
+    },
+    prompt(message, defaultValue = "", opts = {}) {
+      return _open({ mode: "prompt", message, defaultValue, ...opts });
+    },
+  };
+})();
+
+document.addEventListener("click", (e) => {
+  const menu = document.getElementById("obsMoreExportMenu");
+  if (!menu || !menu.open) return;
+  if (!menu.contains(e.target) || e.target.closest(".obs-more-item")) {
+    menu.open = false;
+  }
+});
+
 /* =========================================================
    DocuLab v2.8 — Cross-Platform Frontend Controller
    ========================================================= */
@@ -194,8 +276,12 @@ function setServiceUI(running) {
 
 // ---------------- Navigation ----------------
 function switchView(viewName) {
+  if (viewName !== "writer" && window.DocuLabWriter && typeof window.DocuLabWriter.flushSave === "function") {
+    window.DocuLabWriter.flushSave();
+  }
   $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === viewName));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewName}`));
+  if (viewName === "writer" && window.DocuLabWriter) window.DocuLabWriter.onViewActivated(state.currentProjectId);
   if (viewName === "obsidian") refreshObsidianPreview();
   if (viewName === "projects") renderProjectsView();
   if (viewName === "providers") renderProvidersView();
@@ -625,7 +711,7 @@ function syncProjectInState(updatedProj) {
 async function createDocFolderInteractive() {
   const pid = state.currentProjectId;
   if (!pid) return toast("请先选择一个研究项目", "error");
-  const raw = window.prompt("请输入新分类名称（如：冷战科技史、核心专著、一手档案）：", "");
+  const raw = await window.DocuLabDialog.prompt("请输入新分类名称（如：冷战科技史、核心专著、一手档案）：", "");
   if (raw === null) return;
   const name = raw.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
   if (!name || name === "__ROOT__") return toast("分类名称不能为空", "error");
@@ -648,7 +734,7 @@ async function createDocFolderInteractive() {
 async function renameDocFolderInteractive(oldName) {
   const pid = state.currentProjectId;
   if (!pid || !oldName) return;
-  const raw = window.prompt(`重命名分类「${oldName}」为：`, oldName);
+  const raw = await window.DocuLabDialog.prompt(`重命名分类「${oldName}」为：`, oldName);
   if (raw === null) return;
   const newName = raw.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
   if (!newName || newName === "__ROOT__" || newName === oldName) return;
@@ -678,7 +764,7 @@ async function renameDocFolderInteractive(oldName) {
 async function dissolveDocFolderInteractive(folderName) {
   const pid = state.currentProjectId;
   if (!pid || !folderName) return;
-  const ok = window.confirm(`确定解散分类「${folderName}」吗？\n其中的文献不会被删除，将全部移回「书籍与单篇文献」。`);
+  const ok = await window.DocuLabDialog.confirm(`确定解散分类「${folderName}」吗？\n其中的文献不会被删除，将全部移回「书籍与单篇文献」。`);
   if (!ok) return;
   try {
     const res = await api(`/api/projects/${encodeURIComponent(pid)}/folders/dissolve`, {
@@ -3602,7 +3688,7 @@ async function polishSingleSegment(index) {
   const targetDocId = state.currentDoc.id;
   const targetDocTitle = state.currentDoc.title || state.currentDoc.filename || "当前文献";
   const segs = collectSegmentsFromDOM();
-  const hint = prompt("可选：输入对这段译文的润色要求（直接确定则默认大幅提升学术流畅度）：", "更符合中文史学表达，消除翻译腔");
+  const hint = await window.DocuLabDialog.prompt("可选：输入对这段译文的润色要求（直接确定则默认大幅提升学术流畅度）：", "更符合中文史学表达，消除翻译腔");
   if (hint === null) return;
   captureTranslationUndoSnapshot(index);
   const taskId = beginAiTask(`润色第 ${index + 1} 段：${targetDocTitle}`, targetDocId);
@@ -4519,9 +4605,9 @@ function bindEvents() {
     batchCtrl.paused = !batchCtrl.paused;
     $("#btnPauseBatch").textContent = batchCtrl.paused ? "▶ 继续" : "⏸ 暂停";
   });
-  $("#btnStopBatch").addEventListener("click", () => {
+  $("#btnStopBatch").addEventListener("click", async () => {
     if (!batchCtrl.running) return;
-    if (!confirm("确定要立即终止当前的批量处理队列吗？\n\n已完成的页/批次会自动保留，正在处理中的当前请求会立即中断。")) {
+    if (!await window.DocuLabDialog.confirm("确定要立即终止当前的批量处理队列吗？\n\n已完成的页/批次会自动保留，正在处理中的当前请求会立即中断。")) {
       return;
     }
     batchCtrl.stopped = true;
@@ -4544,7 +4630,7 @@ function bindEvents() {
   dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("dragover"); if (e.dataTransfer.files.length) handleFilesUpload(e.dataTransfer.files, e.dataTransfer.files.length > 1); });
 
   $("#btnNewBlankDoc").addEventListener("click", async () => {
-    const title = prompt("请输入新文献标题：", "未命名史料笔记");
+    const title = await window.DocuLabDialog.prompt("请输入新文献标题：", "未命名史料笔记");
     if (!title) return;
     const data = await api("/api/documents", {
       method: "POST",
@@ -4956,7 +5042,7 @@ function bindEvents() {
     const target = segs[delIdx];
     const label = getSegLabel(target, delIdx);
     const hasContent = Boolean((target.original || "").trim() || (target.translation || "").trim() || (target.user_note || "").trim());
-    if (hasContent && !confirm(`确定删除「${label}」的原文、译文与笔记吗？`)) return;
+    if (hasContent && !await window.DocuLabDialog.confirm(`确定删除「${label}」的原文、译文与笔记吗？`)) return;
     segs.splice(delIdx, 1);
     state.currentDoc.segments = segs;
     state.activeSegIndex = Math.max(0, Math.min(state.activeSegIndex, segs.length - 1));
@@ -5182,7 +5268,7 @@ function bindEvents() {
     if (item) { state.selectedProjectEditId = item.dataset.pid; renderProjectsView(); }
   });
   $("#btnCreateProject").addEventListener("click", async () => {
-    const name = prompt("请输入新研究项目名称：", "新史料专题");
+    const name = await window.DocuLabDialog.prompt("请输入新研究项目名称：", "新史料专题");
     if (!name) return;
     const data = await api("/api/projects", { method: "POST", body: JSON.stringify({ name }) });
     await loadProjects();
@@ -5215,7 +5301,7 @@ function bindEvents() {
   });
   $("#btnDeleteProject").addEventListener("click", async () => {
     if (state.projects.length <= 1) return toast("至少保留一个研究项目", "error");
-    if (!confirm("确定删除该项目及其下所有文献吗？")) return;
+    if (!await window.DocuLabDialog.confirm("确定删除该项目及其下所有文献吗？")) return;
     await api(`/api/projects/${encodeURIComponent(state.selectedProjectEditId)}`, { method: "DELETE" });
     await loadProjects();
     state.currentProjectId = state.projects[0].id;
@@ -5362,19 +5448,20 @@ function bindEvents() {
   $("#btnFetchModels").addEventListener("click", async () => {
     const p = state.providers.find((x) => x.id === state.selectedProviderId);
     if (!p) return;
+    const draftProv = {
+      ...p,
+      api_key: $("#provApiKey").value.trim(),
+      base_url: $("#provBaseUrl").value.trim(),
+      api_type: $("#provApiType").value,
+      proxy_mode: $("#provProxyMode") ? $("#provProxyMode").value : (p.proxy_mode || "inherit"),
+      custom_proxy: $("#provCustomProxy") ? $("#provCustomProxy").value.trim() : (p.custom_proxy || ""),
+    };
     showLoading("正在拉取远程模型列表...");
     try {
       const res = await api("/api/providers/fetch-models", {
         method: "POST",
         body: JSON.stringify({
-          provider: {
-            ...p,
-            api_key: $("#provApiKey").value.trim(),
-            base_url: $("#provBaseUrl").value.trim(),
-            api_type: $("#provApiType").value,
-            proxy_mode: $("#provProxyMode") ? $("#provProxyMode").value : (p.proxy_mode || "inherit"),
-            custom_proxy: $("#provCustomProxy") ? $("#provCustomProxy").value.trim() : (p.custom_proxy || ""),
-          },
+          provider: draftProv,
           net_opts: getCurrentNetOpts(),
         }),
       });
@@ -5382,21 +5469,29 @@ function bindEvents() {
       if (!fetched.length) return toast("远程未返回可用模型", "error");
       const existing = new Set((p.models || []).map((m) => m.id));
       const merged = [...(p.models || []), ...fetched.filter((m) => !existing.has(m.id))];
-      await api("/api/providers", { method: "POST", body: JSON.stringify({ ...p, models: merged }) });
+      await api("/api/providers", { method: "POST", body: JSON.stringify({ ...draftProv, models: merged }) });
       await loadProviders();
       renderProvidersView();
-      toast(`已拉取并添加 ${fetched.length} 个模型`, "success");
+      toast(`已拉取并添加 ${fetched.length} 个模型（API Key 与地址已自动保存）`, "success");
     } catch (e) { toast(e.message, "error"); } finally { hideLoading(); }
   });
 
   $("#btnAddModelModal").addEventListener("click", async () => {
     const p = state.providers.find((x) => x.id === state.selectedProviderId);
     if (!p) return;
-    const mid = prompt("请输入模型 ID（如 gpt-4o、claude-sonnet-4-20250514、gemini-2.5-pro、qwen-vl-max-latest）：");
+    const mid = await window.DocuLabDialog.prompt("请输入模型 ID（如 gpt-4o、claude-sonnet-4-20250514、gemini-2.5-pro、qwen-vl-max-latest）：");
     if (!mid || !mid.trim()) return;
-    const vision = confirm("该模型是否支持图像/视觉识别（OCR/手写体）？\n「确定」= 支持视觉，「取消」= 纯文本模型");
+    const vision = await window.DocuLabDialog.confirm("该模型是否支持图像/视觉识别（OCR/手写体）？\n「确定」= 支持视觉，「取消」= 纯文本模型");
+    const draftProv = {
+      ...p,
+      api_key: $("#provApiKey").value.trim(),
+      base_url: $("#provBaseUrl").value.trim(),
+      api_type: $("#provApiType").value,
+      proxy_mode: $("#provProxyMode") ? $("#provProxyMode").value : (p.proxy_mode || "inherit"),
+      custom_proxy: $("#provCustomProxy") ? $("#provCustomProxy").value.trim() : (p.custom_proxy || ""),
+    };
     const models = [...(p.models || []), { id: mid.trim(), name: mid.trim(), vision }];
-    await api("/api/providers", { method: "POST", body: JSON.stringify({ ...p, models }) });
+    await api("/api/providers", { method: "POST", body: JSON.stringify({ ...draftProv, models }) });
     await loadProviders(); renderProvidersView();
     toast(`已添加模型 ${mid.trim()}`, "success");
   });
@@ -5486,9 +5581,9 @@ function bindEvents() {
   });
 
   $("#btnAddCustomProvider").addEventListener("click", async () => {
-    const name = prompt("请输入自定义服务商名称（如：中转站 / 实验室网关）：");
+    const name = await window.DocuLabDialog.prompt("请输入自定义服务商名称（如：中转站 / 实验室网关）：");
     if (!name || !name.trim()) return;
-    const baseUrl = prompt("请输入 API Base URL（如 https://your-api.com/v1）：", "https://");
+    const baseUrl = await window.DocuLabDialog.prompt("请输入 API Base URL（如 https://your-api.com/v1）：", "https://");
     if (!baseUrl) return;
     const res = await api("/api/providers", {
       method: "POST",
@@ -5501,7 +5596,7 @@ function bindEvents() {
   });
 
   $("#btnDeleteProvider").addEventListener("click", async () => {
-    if (!confirm("确定删除此自定义服务商吗？")) return;
+    if (!await window.DocuLabDialog.confirm("确定删除此自定义服务商吗？")) return;
     await api(`/api/providers/${encodeURIComponent(state.selectedProviderId)}`, { method: "DELETE" });
     await loadProviders();
     state.selectedProviderId = state.providers[0] ? state.providers[0].id : "";
@@ -5933,29 +6028,53 @@ function formatNameNaturalJs(name) {
   return `${given} ${family}${suffix ? ", " + suffix : ""}`;
 }
 
+const CORPORATE_AUTHOR_RE_JS = /\b(?:university|press|ministry|department|institute|committee|association|bank|nations|library|archives?|society|commission|council|academy|museum|bureau|office|cent(?:er|re)|foundation|organi[sz]ation|government|board|agency|federation|college|school|royal|national|international|united\s+states|united\s+kingdom|peoples?\s+republic)\b/i;
+
+function isCorporateWesternAuthorJs(name) {
+  const s = String(name || "").trim();
+  if (!s || hasCjkText(s)) return false;
+  return CORPORATE_AUTHOR_RE_JS.test(s);
+}
+
 function formatNameInvertedJs(name) {
+  if (isCorporateWesternAuthorJs(name)) return String(name || "").trim();
   const { given, family, suffix } = parseSingleWesternNameJs(name);
   if (!given) return `${family}${suffix ? ", " + suffix : ""}`;
   return `${family}, ${given}${suffix ? ", " + suffix : ""}`;
 }
 
+function looksLikeInvertedSurnameJs(chunk) {
+  const toks = String(chunk || "").trim().split(/\s+/).filter(Boolean);
+  if (toks.length === 1) return true;
+  if (toks.length === 2 && WESTERN_PARTICLES_JS.has(toks[0].toLowerCase())) return true;
+  return false;
+}
+
 function splitWesternAuthorsJs(raw) {
-  const { text: cleaned, isEd } = stripEditorRoleJs(raw);
-  if (!cleaned) return { names: [], isEd };
-  if (hasCjkText(cleaned)) return { names: [cleaned], isEd };
+  let { text: cleaned, isEd } = stripEditorRoleJs(raw);
+  if (!cleaned) return { names: [], isEd, hasEtAl: false };
+  let hasEtAl = false;
+  if (/(?:,\s*|\s+)et\s+al\.?\s*$/i.test(cleaned)) {
+    cleaned = cleaned.replace(/(?:,\s*|\s+)et\s+al\.?\s*$/i, "").replace(/[\s,;]+$/, "");
+    hasEtAl = true;
+  }
+  if (!cleaned) return { names: [], isEd, hasEtAl };
+  if (hasCjkText(cleaned)) return { names: [cleaned], isEd, hasEtAl };
   if (cleaned.includes(";")) {
-    return { names: cleaned.split(";").map((x) => x.trim()).filter(Boolean), isEd };
+    return { names: cleaned.split(";").map((x) => x.trim()).filter(Boolean), isEd, hasEtAl };
   }
   if (/\s+(?:and|&)\s+/i.test(cleaned)) {
     const parts = cleaned.split(/,?\s+(?:and|&)\s+/i);
     const out = [];
     parts.forEach((part, idx) => {
-      const pt = part.trim();
+      const pt = part.replace(/^[\s,]+|[\s,]+$/g, "");
       if (!pt) return;
       if (idx === 0 && pt.includes(",")) {
         const sub = pt.split(",").map((x) => x.trim()).filter(Boolean);
-        if (sub.length === 2 && sub[0].split(/\s+/).length === 1 && sub[1].split(/\s+/).length <= 2) {
+        if (sub.length === 2 && (looksLikeInvertedSurnameJs(sub[0]) || WESTERN_SUFFIXES_JS.has(sub[1].toLowerCase()))) {
           out.push(pt);
+        } else if (sub.length >= 4 && sub.length % 2 === 0 && sub.every((c, i) => i % 2 === 1 || looksLikeInvertedSurnameJs(c))) {
+          for (let i = 0; i < sub.length; i += 2) out.push(`${sub[i]}, ${sub[i + 1]}`);
         } else {
           out.push(...sub);
         }
@@ -5963,55 +6082,69 @@ function splitWesternAuthorsJs(raw) {
         out.push(pt);
       }
     });
-    return { names: out, isEd };
+    return { names: out, isEd, hasEtAl };
   }
   if (cleaned.includes(",")) {
     const sub = cleaned.split(",").map((x) => x.trim()).filter(Boolean);
-    const firstToks = sub[0] ? sub[0].split(/\s+/) : [];
-    if (sub.length === 2 && (firstToks.length === 1 || (firstToks.length === 2 && WESTERN_PARTICLES_JS.has(firstToks[0].toLowerCase())))) {
-      return { names: [cleaned], isEd };
+    if (sub.length === 2 && (looksLikeInvertedSurnameJs(sub[0]) || WESTERN_SUFFIXES_JS.has(sub[1].toLowerCase()))) {
+      return { names: [cleaned], isEd, hasEtAl };
     }
-    if (sub.length === 2 && WESTERN_SUFFIXES_JS.has(sub[1].toLowerCase())) {
-      return { names: [cleaned], isEd };
+    if (sub.length >= 4 && sub.length % 2 === 0 && sub.every((c, i) => i % 2 === 1 || looksLikeInvertedSurnameJs(c))) {
+      const paired = [];
+      for (let i = 0; i < sub.length; i += 2) paired.push(`${sub[i]}, ${sub[i + 1]}`);
+      return { names: paired, isEd, hasEtAl };
     }
-    return { names: sub, isEd };
+    return { names: sub, isEd, hasEtAl };
   }
-  return { names: [cleaned], isEd };
+  return { names: [cleaned], isEd, hasEtAl };
 }
 
 function formatChicagoAuthorsBibJs(raw) {
-  const { names, isEd } = splitWesternAuthorsJs(raw);
+  const { names, isEd, hasEtAl } = splitWesternAuthorsJs(raw);
   if (!names.length) return "";
   if (hasCjkText(names.join(" "))) {
     const base = names.join("、");
     return isEd ? `${base}，编` : base;
   }
-  const edSuffix = isEd ? (names.length > 1 ? ", eds." : ", ed.") : "";
+  const edSuffix = isEd ? ((names.length > 1 || hasEtAl) ? ", eds." : ", ed.") : "";
+  if (hasEtAl) {
+    const first = formatNameInvertedJs(names[0]);
+    const rest = names.slice(1, 7).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
+    return `${[first, ...rest].join(", ")}, et al.${edSuffix}`;
+  }
   if (names.length === 1) return formatNameInvertedJs(names[0]) + edSuffix;
-  if (names.length === 2) return `${formatNameInvertedJs(names[0])}, and ${formatNameNaturalJs(names[1])}${edSuffix}`;
+  if (names.length === 2) {
+    const second = isCorporateWesternAuthorJs(names[1]) ? String(names[1]).trim() : formatNameNaturalJs(names[1]);
+    return `${formatNameInvertedJs(names[0])}, and ${second}${edSuffix}`;
+  }
   if (names.length <= 10) {
     const first = formatNameInvertedJs(names[0]);
-    const middle = names.slice(1, -1).map(formatNameNaturalJs);
-    const last = formatNameNaturalJs(names[names.length - 1]);
+    const middle = names.slice(1, -1).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
+    const last = isCorporateWesternAuthorJs(names[names.length - 1]) ? String(names[names.length - 1]).trim() : formatNameNaturalJs(names[names.length - 1]);
     return `${[first, ...middle].join(", ")}, and ${last}${edSuffix}`;
   }
   const first = formatNameInvertedJs(names[0]);
-  const rest = names.slice(1, 7).map(formatNameNaturalJs);
+  const rest = names.slice(1, 7).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
   return `${[first, ...rest].join(", ")}, et al.${edSuffix}`;
 }
 
 function formatChicagoAuthorsNoteJs(raw) {
-  const { names, isEd } = splitWesternAuthorsJs(raw);
+  const { names, isEd, hasEtAl } = splitWesternAuthorsJs(raw);
   if (!names.length) return "";
   if (hasCjkText(names.join(" "))) {
     const base = names.join("、");
     return isEd ? `${base}编` : base;
   }
-  const edSuffix = isEd ? (names.length > 1 ? ", eds." : ", ed.") : "";
-  if (names.length === 1) return formatNameNaturalJs(names[0]) + edSuffix;
-  if (names.length === 2) return `${formatNameNaturalJs(names[0])} and ${formatNameNaturalJs(names[1])}${edSuffix}`;
-  if (names.length === 3) return `${formatNameNaturalJs(names[0])}, ${formatNameNaturalJs(names[1])}, and ${formatNameNaturalJs(names[2])}${edSuffix}`;
-  return `${formatNameNaturalJs(names[0])} et al.${edSuffix}`;
+  const edSuffix = isEd ? ((names.length > 1 || hasEtAl) ? ", eds." : ", ed.") : "";
+  const nat = (n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n));
+  if (hasEtAl || names.length >= 4) return `${nat(names[0])} et al.${edSuffix}`;
+  if (names.length === 1) return nat(names[0]) + edSuffix;
+  if (names.length === 2) return `${nat(names[0])} and ${nat(names[1])}${edSuffix}`;
+  return `${nat(names[0])}, ${nat(names[1])}, and ${nat(names[2])}${edSuffix}`;
+}
+
+function normalizeEnPageRangeJs(pg) {
+  return String(pg || "").trim().replace(/\s*[-–—~]+\s*/g, "–");
 }
 
 function formatDoiUrlJs(doi) {
@@ -6080,7 +6213,18 @@ function normalizeBibJs(raw, doc = null) {
     doi: String(d.doi || "").trim(),
     isbn: String(d.isbn || "").trim(),
     page_offset: isNaN(offset) ? 0 : offset,
+    roman_start_pdf: parseInt(d.roman_start_pdf, 10) || 0,
+    body_start_pdf: parseInt(d.body_start_pdf, 10) || 0,
+    roman_uppercase: !!d.roman_uppercase,
   };
+}
+
+function intToRomanJs(n, upper = false) {
+  if (!Number.isInteger(n) || n <= 0 || n >= 4000) return "";
+  const tbl = [[1000,"m"],[900,"cm"],[500,"d"],[400,"cd"],[100,"c"],[90,"xc"],[50,"l"],[40,"xl"],[10,"x"],[9,"ix"],[5,"v"],[4,"iv"],[1,"i"]];
+  let rem = n, out = "";
+  for (const [v, s] of tbl) { while (rem >= v) { out += s; rem -= v; } }
+  return upper ? out.toUpperCase() : out;
 }
 
 function getCalibratedPage(doc, segIndex, pdfPage) {
@@ -6093,6 +6237,16 @@ function getCalibratedPage(doc, segIndex, pdfPage) {
   if (!rawPage && state.viewer.isPdf && pdfPage) rawPage = Number(pdfPage);
   if (!rawPage && segs.length > 1) rawPage = segIndex + 1;
   if (!rawPage) return "";
+  if (bib.body_start_pdf > 0) {
+    if (rawPage >= bib.body_start_pdf) return String(rawPage - bib.body_start_pdf + 1);
+    if (bib.roman_start_pdf > 0 && rawPage >= bib.roman_start_pdf) {
+      return intToRomanJs(rawPage - bib.roman_start_pdf + 1, bib.roman_uppercase);
+    }
+    return "";
+  }
+  if (bib.roman_start_pdf > 0 && rawPage >= bib.roman_start_pdf) {
+    return intToRomanJs(rawPage - bib.roman_start_pdf + 1, bib.roman_uppercase);
+  }
   const cal = rawPage + (bib.page_offset || 0);
   return cal > 0 ? String(cal) : String(rawPage);
 }
@@ -6162,21 +6316,21 @@ function formatChicagoFootnote(bib, doc, page = "") {
     else if (b.volume) s += ` ${b.volume}`;
     else if (b.issue) s += ` no. ${b.issue}`;
     if (b.year) s += ` (${b.year})`;
-    const pg = p || b.pages;
+    const pg = normalizeEnPageRangeJs(p || b.pages);
     if (pg) s += `: ${pg}`;
     if (doiUrl) s += `, ${doiUrl}`;
     return endWithPeriodJs(s);
   }
   const head = authors ? `${authors}, ` : "";
   let s = `${head}*${title}*`;
-  if (b.translator) s += `, trans. ${b.translator}`;
+  if (b.translator) s += `, trans. ${formatChicagoAuthorsNoteJs(b.translator) || b.translator}`;
   const pubBits = [];
   if (b.place && b.publisher) pubBits.push(`${b.place}: ${b.publisher}`);
   else if (b.publisher) pubBits.push(b.publisher);
   else if (b.place) pubBits.push(b.place);
   if (b.year) pubBits.push(b.year);
   if (pubBits.length) s += ` (${pubBits.join(", ")})`;
-  if (p) s += `, ${p}`;
+  if (p) s += `, ${normalizeEnPageRangeJs(p)}`;
   if (doiUrl) s += `, ${doiUrl}`;
   return endWithPeriodJs(s);
 }
@@ -6204,7 +6358,7 @@ function formatChicagoBibliography(bib, doc) {
     else if (b.volume) s += ` ${b.volume}`;
     else if (b.issue) s += ` no. ${b.issue}`;
     if (b.year) s += ` (${b.year})`;
-    if (b.pages) s += `: ${b.pages}`;
+    if (b.pages) s += `: ${normalizeEnPageRangeJs(b.pages)}`;
     s = endWithPeriodJs(s);
     if (doiUrl) s += ` ${doiUrl}.`;
     return s;
@@ -6212,7 +6366,7 @@ function formatChicagoBibliography(bib, doc) {
   const head = authors ? `${endWithPeriodJs(authors)} ` : "";
   const tPart = /[?!]$/.test(title) ? `*${title}*` : `*${title}*.`;
   let s = `${head}${tPart}`;
-  if (b.translator) s += ` Translated by ${b.translator.replace(/\.+$/, "")}.`;
+  if (b.translator) s += ` Translated by ${(formatChicagoAuthorsNoteJs(b.translator) || b.translator).replace(/\.+$/, "")}.`;
   const pubBits = [];
   if (b.place && b.publisher) pubBits.push(`${b.place}: ${b.publisher}`);
   else if (b.publisher) pubBits.push(b.publisher);
@@ -6708,6 +6862,9 @@ function initCitationAndBibTools() {
       doi: isDoi ? doiIsbn : "",
       isbn: !isDoi ? doiIsbn : "",
       page_offset: isNaN(offset) ? 0 : offset,
+      body_start_pdf: parseInt($("#bibBodyStartPdf")?.value, 10) || 0,
+      roman_start_pdf: parseInt($("#bibRomanStartPdf")?.value, 10) || 0,
+      roman_uppercase: !!($("#bibRomanUpper")?.checked),
       manual_edited: true,
     };
   };
@@ -6783,6 +6940,9 @@ function initCitationAndBibTools() {
     $("#bibArchiveInfo").value = b.archive_info;
     $("#bibDoiIsbn").value = b.doi || b.isbn || "";
     $("#bibPageOffset").value = String(b.page_offset || 0);
+    if ($("#bibBodyStartPdf")) $("#bibBodyStartPdf").value = String(b.body_start_pdf || 0);
+    if ($("#bibRomanStartPdf")) $("#bibRomanStartPdf").value = String(b.roman_start_pdf || 0);
+    if ($("#bibRomanUpper")) $("#bibRomanUpper").checked = !!b.roman_uppercase;
     updateBibLivePreview();
   };
 
@@ -6799,7 +6959,7 @@ function initCitationAndBibTools() {
     bibModal.classList.remove("hidden");
   };
 
-  ["#bibCategory", "#bibAuthor", "#bibTitle", "#bibTranslator", "#bibYear", "#bibPublisher", "#bibPlace", "#bibJournal", "#bibVolume", "#bibIssue", "#bibArchiveInfo", "#bibDoiIsbn", "#bibPageOffset"].forEach((sel) => {
+  ["#bibCategory", "#bibAuthor", "#bibTitle", "#bibTranslator", "#bibYear", "#bibPublisher", "#bibPlace", "#bibJournal", "#bibVolume", "#bibIssue", "#bibArchiveInfo", "#bibDoiIsbn", "#bibPageOffset", "#bibBodyStartPdf", "#bibRomanStartPdf", "#bibRomanUpper"].forEach((sel) => {
     if ($(sel)) $(sel).addEventListener("input", updateBibLivePreview);
     if ($(sel)) $(sel).addEventListener("change", updateBibLivePreview);
   });
@@ -6817,14 +6977,15 @@ function initCitationAndBibTools() {
   $("#btnBibWebLookup").addEventListener("click", async () => {
     const q = ($("#bibLookupQuery").value || "").trim();
     if (!q) return toast("请先输入书名、篇名、DOI 或 ISBN", "error");
-    showLoading("正在免费直连 Crossref / Open Library 检索规范书目...");
+    const cat = ($("#bibCategory") && $("#bibCategory").value) || "";
+    showLoading("正在直连哈佛图书馆 / 国会图书馆 / Crossref 检索规范书目...");
     try {
-      const res = await api("/api/bib/lookup", { method: "POST", body: JSON.stringify({ query: q }) });
+      const res = await api("/api/bib/lookup", { method: "POST", body: JSON.stringify({ query: q, category: cat }) });
       const cands = res.candidates || [];
       const list = $("#bibCandList");
       if (!cands.length) {
         list.classList.add("hidden");
-        return toast("未在 Crossref / Open Library 找到匹配条目，可尝试换英文原题、DOI/ISBN 或点击「👁️ 识读当前扉页」", "info");
+        return toast("未在哈佛图书馆 / 国会图书馆 / Crossref 找到匹配条目，可尝试换原题、DOI/ISBN 或点击「👁️ 识读当前扉页」", "info");
       }
       list.innerHTML = cands.map((c, i) => {
         const b = normalizeBibJs(c);
@@ -7439,6 +7600,29 @@ function initV34V35Features() {
     });
   }
 
+  // 5b. Highlight-to-Phrasebank (存为表达)
+  if ($("#btnSelToPhrase")) {
+    $("#btnSelToPhrase").addEventListener("click", async () => {
+      const selText = (window.getSelection ? String(window.getSelection()) : "").trim();
+      const activeTa = document.activeElement;
+      let picked = selText;
+      if (!picked && activeTa && (activeTa.tagName === "TEXTAREA" || activeTa.tagName === "INPUT")) {
+        picked = activeTa.value.substring(activeTa.selectionStart || 0, activeTa.selectionEnd || 0).trim();
+      }
+      if ($("#selectionFloatBar")) $("#selectionFloatBar").classList.add("hidden");
+      if (!picked) return toast("请先选中一段要收藏的学术表达", "error");
+      if (!window.DocuLabWriter || typeof window.DocuLabWriter.saveQuickPhrase !== "function") {
+        return toast("写作模块尚未就绪", "error");
+      }
+      try {
+        await window.DocuLabWriter.saveQuickPhrase(picked, state.currentProjectId, state.currentDocId);
+        toast("已存入论文写作「表达语料库」", "success");
+      } catch (err) {
+        toast(err.message || "保存表达失败", "error");
+      }
+    });
+  }
+
   // 6. Project Memory Sub-Tabs (文献书目 / 实体索引 / 笔记总览)
   if ($("#projSubtabs")) {
     $("#projSubtabs").addEventListener("click", (e) => {
@@ -7580,7 +7764,7 @@ function initV34V35Features() {
           }),
         });
         const mocAct = diff.moc_exists ? "更新" : "新建";
-        const ok = window.confirm(
+        const ok = await window.DocuLabDialog.confirm(
           `同步前变动预览：\n· 将新建 ${diff.create_count} 篇文献笔记\n· 将增量更新 ${diff.update_count} 篇已有笔记（保留个人批注）\n· 跳过 ${diff.skip_count} 篇未处理/无笔记文献\n· 同时${mocAct}项目总览：${diff.moc_name}\n\n确认写入 Obsidian Vault 吗？`
         );
         if (!ok) return;
@@ -8156,8 +8340,8 @@ function initV36Features() {
 
   // 8. One-click safe local backup
   if ($("#btnQuickBackup")) {
-    $("#btnQuickBackup").addEventListener("click", () => {
-      const includeUp = window.confirm("一键安全备份本地数据（.zip）：\n\n点「确定」：打包数据库 + 全部已导入扫描件（完整备份，文件较大）\n点「取消」：仅备份数据库 doculab.db（含全部项目、译文与笔记，极速轻量）");
+    $("#btnQuickBackup").addEventListener("click", async () => {
+      const includeUp = await window.DocuLabDialog.confirm("一键安全备份本地数据（.zip）：\n\n点「确定」：打包数据库 + 全部已导入扫描件（完整备份，文件较大）\n点「取消」：仅备份数据库 doculab.db（含全部项目、译文与笔记，极速轻量）");
       const url = `/api/backup/download?include_uploads=${includeUp ? "1" : "0"}`;
       window.open(url, "_blank");
       toast("正在生成并下载本地数据备份...", "success");
@@ -9191,7 +9375,7 @@ async function handleZipUpgradeFile(file) {
     toast("请选择 .zip 格式的 DocuLab 升级包", "error");
     return;
   }
-  const ok = confirm(`确定要使用「${file.name}」进行一键升级吗？\n\n升级前系统会自动备份当前数据库，替换程序文件后自动重启并回到当前阅读位置（您的所有文献与笔记不会受影响）。`);
+  const ok = await window.DocuLabDialog.confirm(`确定要使用「${file.name}」进行一键升级吗？\n\n升级前系统会自动备份当前数据库，替换程序文件后自动重启并回到当前阅读位置（您的所有文献与笔记不会受影响）。`);
   if (!ok) return;
 
   saveLastSession(true);
@@ -9298,7 +9482,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       const cmpLine = `当前正在使用：${info.active_projects_count || 0} 个项目 / ${info.active_documents_count || 0} 篇文献\n旧版备份包含：${info.legacy_projects_count || 0} 个项目 / ${info.legacy_documents_count || 0} 篇文献`;
-      const ok = confirm(`确认将以下旧版冗余数据移入系统废纸篓 / 回收站（约 ${sizeStr}）吗？\n\n${detailLines.join("\n")}\n\n${cmpLine}\n\n（非永久删除：系统会先在 backups/ 留存一份压缩备份，再移入系统废纸篓/回收站，随时可还原。）`);
+      const ok = await window.DocuLabDialog.confirm(`确认将以下旧版冗余数据移入系统废纸篓 / 回收站（约 ${sizeStr}）吗？\n\n${detailLines.join("\n")}\n\n${cmpLine}\n\n（非永久删除：系统会先在 backups/ 留存一份压缩备份，再移入系统废纸篓/回收站，随时可还原。）`);
       if (!ok) return;
       showLoading("正在备份并将旧版冗余数据移入废纸篓...");
       try {
@@ -9373,7 +9557,7 @@ async function openLegacyImportFlow() {
       body: JSON.stringify({ prompt: "请选择旧版 DocuLab 文件夹（或其内部的 data 文件夹）" }),
     });
     if (!pick || !pick.ok || !pick.path) return;
-    const ok = confirm(
+    const ok = await window.DocuLabDialog.confirm(
       `确认从以下旧版目录导入研究数据吗？\n\n${pick.path}\n\n` +
       `· 系统会自动备份当前库后安全迁入旧版项目、文献与扫描原件；\n` +
       `· 原旧版文件夹完整保留，绝不删除任何文件。`

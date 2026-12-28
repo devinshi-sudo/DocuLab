@@ -10,7 +10,7 @@ ROOT_DIR = SPEC_DIR.parent
 # Read APP_VERSION dynamically from core/server.py
 srv_text = (ROOT_DIR / "core" / "server.py").read_text(encoding="utf-8")
 m_ver = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', srv_text)
-APP_VER = m_ver.group(1) if m_ver else "3.9.4"
+APP_VER = m_ver.group(1) if m_ver else "4.0.0"
 
 a = Analysis(
     [str(ROOT_DIR / "DocuLab.py")],
@@ -28,6 +28,8 @@ a = Analysis(
         "core.obsidian_exporter",
         "core.citation_formatter",
         "core.updater",
+        "core.manuscripts",
+        "core.docx_exporter",
         "http.server",
         "sqlite3",
         "ssl",

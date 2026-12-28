@@ -423,5 +423,1180 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         decompressed = _gzip.decompress(raw_gz)
         self.assertLess(len(raw_gz), len(decompressed) // 2)
 
+
+    def test_13_layer4_manuscripts_materials_and_docx_export(self) -> None:
+        import io as _io
+        import xml.etree.ElementTree as _ET
+        import zipfile as _zipfile
+
+        proj = self.storage.create_project({"name": "论文写作测试项目"})
+        doc = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "Trade and Empire",
+            "bib": {
+                "category": "book",
+                "authors": "Kenneth Pomeranz",
+                "title": "The Great Divergence",
+                "place": "Princeton",
+                "publisher": "Princeton University Press",
+                "year": "2000",
+            },
+            "segments": [
+                {
+                    "id": "seg_1",
+                    "page_number": "42",
+                    "original": "Coal and colonies mattered decisively.",
+                    "translation": "煤炭与殖民地起到了决定性作用。",
+                    "user_note": "可用于第一章关于生态制约的论证",
+                }
+            ],
+        })
+        self.storage.upsert_text_annotation(doc["id"], {
+            "segment_id": "seg_1",
+            "field": "translation",
+            "start_offset": 0,
+            "end_offset": 8,
+            "anchor_text": "煤炭与殖民地",
+            "highlight_color": "yellow",
+            "comment": "核心论点摘录",
+        })
+
+        # 1. Verify 史料仓库 materials aggregation
+        st, _, mats = self._request("GET", f"/api/projects/{proj['id']}/materials?style=chicago")
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(len(mats["annotations"]), 1)
+        self.assertGreaterEqual(len(mats["notes"]), 1)
+        self.assertGreaterEqual(len(mats["excerpts"]), 1)
+        self.assertGreaterEqual(len(mats["bibliography"]), 1)
+        self.assertIn("*The Great Divergence*", mats["annotations"][0]["footnote_preview"])
+
+        # 2. Create manuscript & verify starter sections
+        st, _, created = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "生态约束与近代早期分流",
+            "author": "测试作者",
+            "citation_style": "chicago",
+            "docx_preset": "chicago_en",
+        })
+        self.assertEqual(st, 200)
+        ms = created["manuscript"]
+        self.assertEqual(len(ms["sections"]), 3)
+        sec_id = ms["sections"][0]["id"]
+
+        # 3. Save WYSIWYG content with live footnote & verify dynamic citation resolution
+        html = (
+            '<p>正如彭慕兰所指出的，“煤炭与殖民地起到了决定性作用。”'
+            '<span class="fn-ref" data-fn-id="fn_a">[1]</span></p>'
+            '<blockquote>Coal and colonies mattered decisively.'
+            '<span class="fn-ref" data-fn-id="fn_b">[2]</span></blockquote>'
+        )
+        footnotes = {
+            "fn_a": {"id": "fn_a", "doc_id": doc["id"], "page_number": "42", "segment_id": "seg_1", "custom_text": ""},
+            "fn_b": {"id": "fn_b", "custom_text": "参见 *The Great Divergence*, 42."},
+        }
+        st, _, updated = self._request("PUT", f"/api/sections/{sec_id}", {
+            "title": "引言：问题提出",
+            "status": "draft",
+            "content_html": html,
+            "footnotes": footnotes,
+        })
+        self.assertEqual(st, 200)
+        ms_u = updated["manuscript"]
+        self.assertEqual(len(ms_u["rendered_footnotes"]), 2)
+        self.assertEqual(ms_u["rendered_footnotes"][0]["number"], 1)
+        self.assertIn("*The Great Divergence*", ms_u["rendered_footnotes"][0]["formatted_text"])
+        self.assertEqual(len(ms_u["bibliography"]), 1)
+
+        # 4. Export native .docx and validate OOXML structure, footnotes.xml, and italics
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request(
+            "GET",
+            f"/api/manuscripts/{ms['id']}/export-docx?preset=chicago_en",
+            headers={"Host": f"127.0.0.1:{self.port}"},
+        )
+        resp = conn.getresponse()
+        docx_bytes = resp.read()
+        ctype = resp.getheader("Content-Type") or ""
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("wordprocessingml.document", ctype)
+        self.assertGreater(len(docx_bytes), 1500)
+
+        with _zipfile.ZipFile(_io.BytesIO(docx_bytes), "r") as zf:
+            names = set(zf.namelist())
+            for req_part in (
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "word/document.xml",
+                "word/_rels/document.xml.rels",
+                "word/styles.xml",
+                "word/footnotes.xml",
+                "word/footer1.xml",
+                "word/settings.xml",
+            ):
+                self.assertIn(req_part, names)
+                _ET.fromstring(zf.read(req_part))  # Must parse as valid XML
+            doc_xml = zf.read("word/document.xml").decode("utf-8")
+            fn_xml = zf.read("word/footnotes.xml").decode("utf-8")
+            self.assertIn('w:footnoteReference w:id="1"', doc_xml)
+            self.assertIn('w:footnoteReference w:id="2"', doc_xml)
+            self.assertIn('w:footnote w:id="1"', fn_xml)
+            self.assertIn("The Great Divergence", fn_xml)
+            self.assertIn("<w:i/>", fn_xml)
+
+
+    def test_14_v41_fonts_ibid_cross_paper_trace_and_verify(self) -> None:
+        import io as _io
+        import zipfile as _zipfile
+
+        # 1. System fonts endpoint
+        st, _, fonts = self._request("GET", "/api/system/fonts")
+        self.assertEqual(st, 200)
+        self.assertGreater(len(fonts.get("cjk_fonts", [])), 5)
+        self.assertGreater(len(fonts.get("latin_fonts", [])), 3)
+
+        proj = self.storage.create_project({"name": "v4.1深度写作测试"})
+        doc1 = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "The Great Divergence",
+            "bib": {
+                "category": "book",
+                "authors": "Kenneth Pomeranz",
+                "title": "The Great Divergence: China, Europe, and the Making of the Modern World Economy",
+                "place": "Princeton",
+                "publisher": "Princeton University Press",
+                "year": "2000",
+            },
+            "segments": [
+                {
+                    "id": "s1",
+                    "page_number": "42",
+                    "original": "Coal and colonies mattered decisively in the nineteenth century.",
+                    "translation": "煤炭与殖民地在十九世纪起到了决定性作用。",
+                    "user_note": "生态约束的核心论断",
+                }
+            ],
+        })
+        doc2 = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "明清江南市镇研究",
+            "bib": {
+                "category": "book",
+                "authors": "樊树志",
+                "title": "明清江南市镇探微",
+                "place": "上海",
+                "publisher": "复旦大学出版社",
+                "year": "1990",
+            },
+            "segments": [
+                {
+                    "id": "s2",
+                    "page_number": "18",
+                    "original": "江南市镇在明代中叶以后迅速兴起。",
+                    "translation": "",
+                    "user_note": "市镇兴起节点",
+                }
+            ],
+        })
+
+        # Create Paper A and Paper B in same project
+        _, _, ms_a_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "论文A：生态分流",
+            "citation_style": "chicago",
+            "docx_preset": "chicago_en",
+        })
+        _, _, ms_b_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "论文B：江南市镇",
+            "citation_style": "lishi",
+            "docx_preset": "lishi_journal",
+        })
+        ms_a = ms_a_res["manuscript"]
+        ms_b = ms_b_res["manuscript"]
+
+        # 2. Custom local typography & verify .docx styles.xml carries exact font & size
+        st, _, ms_a_typo = self._request("PUT", f"/api/manuscripts/{ms_a['id']}", {
+            "typography": {
+                "font_cn": "华文中宋",
+                "font_en": "Georgia",
+                "font_size_pt": 14,
+                "line_height": 1.75,
+                "auto_ibid": True,
+            }
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(ms_a_typo["manuscript"]["typography"]["font_cn"], "华文中宋")
+
+        # 3. Consecutive Ibid. + non-consecutive Short Note + Verbatim Quote Verification
+        sec_a = ms_a["sections"][0]["id"]
+        html_a = (
+            '<p>正如学者所言，“煤炭与殖民地在十九世纪起到了决定性作用。”'
+            '<span class="fn-ref" data-fn-id="f1">[1]</span>'
+            '进一步看，“煤炭与殖民地在十九世纪起到了决定性作用。”'
+            '<span class="fn-ref" data-fn-id="f2">[2]</span>'
+            '换言之，“江南市镇在明代中叶以后迅速兴起。”'
+            '<span class="fn-ref" data-fn-id="f3">[3]</span>'
+            '再次回看，“完全不相关的错误引文内容示例。”'
+            '<span class="fn-ref" data-fn-id="f4">[4]</span></p>'
+        )
+        fns_a = {
+            "f1": {"id": "f1", "doc_id": doc1["id"], "page_number": "42", "segment_id": "s1", "custom_text": ""},
+            "f2": {"id": "f2", "doc_id": doc1["id"], "page_number": "55", "segment_id": "s1", "custom_text": ""},
+            "f3": {"id": "f3", "doc_id": doc2["id"], "page_number": "18", "segment_id": "s2", "custom_text": ""},
+            "f4": {"id": "f4", "doc_id": doc1["id"], "page_number": "99", "segment_id": "s1", "custom_text": ""},
+        }
+        st, _, upd_a = self._request("PUT", f"/api/sections/{sec_a}", {
+            "content_html": html_a,
+            "footnotes": fns_a,
+        })
+        self.assertEqual(st, 200)
+        r_fns = upd_a["manuscript"]["rendered_footnotes"]
+        self.assertEqual(r_fns[0]["cite_form"], "full")
+        self.assertEqual(r_fns[1]["cite_form"], "ibid")
+        self.assertEqual(r_fns[1]["formatted_text"], "Ibid., 55.")
+        self.assertEqual(r_fns[3]["cite_form"], "short")
+        self.assertIn("Pomeranz", r_fns[3]["formatted_text"])
+        self.assertIn("*The Great Divergence*", r_fns[3]["formatted_text"])
+
+        # Switch Paper A to lishi and confirm Chinese 同前引 auto-reflow
+        st, _, upd_zh = self._request("PUT", f"/api/manuscripts/{ms_a['id']}", {"citation_style": "lishi"})
+        self.assertEqual(st, 200)
+        self.assertEqual(upd_zh["manuscript"]["rendered_footnotes"][1]["formatted_text"], "同前引，第55页。")
+
+        # Export .docx and check custom local font & 14pt (28 half-pt) in styles.xml
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", f"/api/manuscripts/{ms_a['id']}/export-docx", headers={"Host": f"127.0.0.1:{self.port}"})
+        resp = conn.getresponse()
+        docx_bytes = resp.read()
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        with _zipfile.ZipFile(_io.BytesIO(docx_bytes), "r") as zf:
+            styles_xml = zf.read("word/styles.xml").decode("utf-8")
+            self.assertIn('w:eastAsia="华文中宋"', styles_xml)
+            self.assertIn('w:ascii="Georgia"', styles_xml)
+            self.assertIn('w:sz w:val="28"', styles_xml)
+
+        # 4. Cross-manuscript citation tracking in 史料仓库
+        st, _, mats_b = self._request(
+            "GET", f"/api/projects/{proj['id']}/materials?manuscript_id={ms_b['id']}"
+        )
+        self.assertEqual(st, 200)
+        exc_doc1 = next(e for e in mats_b["excerpts"] if e["doc_id"] == doc1["id"])
+        self.assertFalse(exc_doc1["cited_in_current"])
+        self.assertTrue(any(u["manuscript_id"] == ms_a["id"] for u in exc_doc1["cited_in"]))
+
+        # 5. 1-Second Source Trace endpoint
+        st, _, trace = self._request("GET", f"/api/manuscripts/{ms_a['id']}/footnotes/f1/source")
+        self.assertEqual(st, 200)
+        self.assertTrue(trace["source"]["has_source"])
+        self.assertIn("Coal and colonies", trace["source"]["original"])
+        self.assertIn("煤炭与殖民地", trace["source"]["translation"])
+
+        # 6. Verbatim Quote Verification endpoint
+        st, _, ver = self._request("POST", f"/api/manuscripts/{ms_a['id']}/verify-quotes", {})
+        self.assertEqual(st, 200)
+        self.assertEqual(ver["summary"]["total"], 4)
+        self.assertGreaterEqual(ver["summary"]["exact"], 2)
+        self.assertGreaterEqual(ver["summary"]["mismatch"], 1)
+
+    def test_15_v41_phrases_and_first_line_indent(self):
+        """v4.1.0-beta.3: Academic Phrasebank CRUD and first_line_indent toggle in .docx."""
+        import io as _io
+        import zipfile as _zipfile
+
+        # 1. Create global phrase & list/filter
+        st, _, created = self._request("POST", "/api/phrases", {
+            "category": "analysis",
+            "text": "综合前述档案记载可见，地方财政在战时呈现出显著的弹性特征。",
+            "note": "用于史料分析段尾总结",
+            "is_global": True,
+        })
+        self.assertEqual(st, 200)
+        phrase = created["phrase"]
+        self.assertEqual(phrase["category"], "analysis")
+        self.assertEqual(phrase["project_id"], "")
+
+        import urllib.parse as _up
+        st, _, listed = self._request("GET", "/api/phrases?category=analysis&q=" + _up.quote("弹性特征"))
+        self.assertEqual(st, 200)
+        self.assertTrue(any(p["id"] == phrase["id"] for p in listed["phrases"]))
+
+        # Delete phrase
+        st, _, deleted = self._request("DELETE", f"/api/phrases/{phrase['id']}")
+        self.assertEqual(st, 200)
+        self.assertTrue(deleted.get("ok"))
+
+        # 2. Create manuscript with first_line_indent=False and verify .docx styles.xml
+        st, _, p_res = self._request("POST", "/api/projects", {"name": "Beta3 Test Proj"})
+        self.assertEqual(st, 200)
+        proj_id = p_res["project"]["id"]
+
+        st, _, m_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj_id,
+            "title": "首行缩进开关测试",
+            "citation_style": "lishi",
+            "docx_preset": "lishi_journal",
+        })
+        self.assertEqual(st, 200)
+        ms = m_res["manuscript"]
+        self.assertTrue(ms["typography"]["first_line_indent"])
+
+        st, _, upd = self._request("PUT", f"/api/manuscripts/{ms['id']}", {
+            "typography": {"first_line_indent": False}
+        })
+        self.assertEqual(st, 200)
+        self.assertFalse(upd["manuscript"]["typography"]["first_line_indent"])
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", f"/api/manuscripts/{ms['id']}/export-docx", headers={"Host": f"127.0.0.1:{self.port}"})
+        resp = conn.getresponse()
+        docx_bytes = resp.read()
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        with _zipfile.ZipFile(_io.BytesIO(docx_bytes), "r") as zf:
+            styles_xml = zf.read("word/styles.xml").decode("utf-8")
+            self.assertIn('w:firstLine="0"', styles_xml)
+
+    def test_16_v41_note_page_trace_clean_quote_and_bilingual_bib(self):
+        """v4.1.0-beta.4: Clean note quote (no attribution in body), exact PDF page trace, strict bilingual bibliography."""
+        proj = self.storage.create_project({"name": "Beta4 Citation & Trace Proj"})
+
+        # 1. English PDF doc with pdf_page=33 segment and Layer-1 formatted doc note
+        doc_en = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "FRUS-1964-68-Vol-XII",
+            "filename": "FRUS-1964-68-Vol-XII.pdf",
+            "mime_type": "application/pdf",
+            "notes": "> 「起初，它可以直接与国务院和军方接触。」\n> ——*FRUS-1964-68-Vol-XII*, 33",
+            "bib": {"category": "book", "title": "FRUS-1964-68-Vol-XII"},
+            "segments": [
+                {
+                    "id": "seg_p33",
+                    "pdf_page": 33,
+                    "original": "XXXII Note on U.S. Covert Action Programs",
+                    "translation": "起初，它可以直接与国务院和军方接触。",
+                    "user_note": "> 「另一条第33页笔记」\n> ——*FRUS-1964-68-Vol-XII*, 33",
+                }
+            ],
+        })
+
+        # 2. English archive with redundant .pdf archive_ref
+        doc_arch = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "FCO+82_55_2",
+            "filename": "FCO+82_55_2.pdf",
+            "source_citation": "FCO+82_55_2.pdf",
+            "doc_type": "handwritten",
+            "bib": {"category": "archive", "title": "FCO+82_55_2", "archive_ref": "FCO+82_55_2.pdf"},
+            "segments": [{"id": "seg_a1", "pdf_page": 2, "original": "Confidential dispatch", "translation": "机密电报"}],
+        })
+
+        # 3. Chinese journal article WITH pages field (must NOT show pages in 《历史研究》 bibliography)
+        doc_zh = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "明清之际江南市镇研究",
+            "bib": {
+                "category": "article",
+                "authors": "王家范",
+                "title": "明清之际江南市镇研究",
+                "journal": "历史研究",
+                "year": "1989",
+                "issue": "5",
+                "pages": "12-28",
+            },
+            "segments": [{"id": "seg_z1", "pdf_page": 15, "original": "江南市镇", "translation": "江南市镇"}],
+        })
+
+        # Verify 史料仓库 notes strip blockquote/attribution and extract exact pdf_page=33
+        st, _, mats = self._request("GET", f"/api/projects/{proj['id']}/materials?style=lishi")
+        self.assertEqual(st, 200)
+        en_notes = [n for n in mats["notes"] if n["doc_id"] == doc_en["id"]]
+        self.assertGreaterEqual(len(en_notes), 2)
+        for n in en_notes:
+            self.assertNotIn("——", n["note"])
+            self.assertNotIn("FRUS-1964-68-Vol-XII", n["note"])
+            self.assertFalse(n["note"].startswith(">"))
+            self.assertEqual(n["page_number"], "33")
+            self.assertEqual(n["pdf_page"], 33)
+
+        # Create lishi-style manuscript citing all 3 docs
+        st, _, m_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "双语参考文献与精准溯源测试",
+            "citation_style": "lishi",
+        })
+        self.assertEqual(st, 200)
+        ms = m_res["manuscript"]
+        sec_id = ms["sections"][0]["id"]
+
+        st, _, upd = self._request("PUT", f"/api/sections/{sec_id}", {
+            "content_html": (
+                '<p>“起初，它可以直接与国务院和军方接触。”<span class="fn-ref" data-fn-id="fn33">[1]</span>'
+                '另见档案<span class="fn-ref" data-fn-id="fna">[2]</span>'
+                '及中文研究<span class="fn-ref" data-fn-id="fnz">[3]</span>。</p>'
+            ),
+            "footnotes": {
+                "fn33": {"id": "fn33", "doc_id": doc_en["id"], "page_number": "33", "pdf_page": 33, "segment_id": "seg_p33"},
+                "fna": {"id": "fna", "doc_id": doc_arch["id"], "page_number": "2", "pdf_page": 2, "segment_id": "seg_a1"},
+                "fnz": {"id": "fnz", "doc_id": doc_zh["id"], "page_number": "15", "pdf_page": 15, "segment_id": "seg_z1"},
+            },
+        })
+        self.assertEqual(st, 200)
+
+        # 1. Verify 1-second source trace returns exact pdf_page=33 (not 1!)
+        st, _, tr = self._request("GET", f"/api/manuscripts/{ms['id']}/footnotes/fn33/source")
+        self.assertEqual(st, 200)
+        self.assertEqual(tr["source"]["page_number"], "33")
+        self.assertEqual(tr["source"]["pdf_page"], 33)
+
+        # 2. Verify bilingual bibliography rules:
+        #    - Chinese -> 《历史研究》 without page numbers
+        #    - Foreign -> Chicago 17th (no 《》, no 。, no .pdf)
+        bibs = {b["doc_id"]: b["formatted_text"] for b in upd["manuscript"]["bibliography"]}
+        self.assertEqual(bibs[doc_zh["id"]], "王家范：《明清之际江南市镇研究》，《历史研究》1989年第5期。")
+        self.assertNotIn("12-28", bibs[doc_zh["id"]])
+        self.assertEqual(bibs[doc_en["id"]], "*FRUS-1964-68-Vol-XII*.")
+        self.assertEqual(bibs[doc_arch["id"]], '"FCO+82_55_2."')
+        self.assertNotIn(".pdf", bibs[doc_arch["id"]])
+
+    def test_17_v41_roman_pages_composite_and_manual_footnotes(self):
+        """v4.1.0-beta.5: Dual-anchor Roman/Body pages, composite multi-source footnotes, manual external archives, and PDF stepper."""
+        # 1. Dual-anchor Roman front-matter (PDF 3 = i) + Arabic body (PDF 37 = 1)
+        bib_roman = self.citation.normalize_bib({
+            "category": "book",
+            "title": "FRUS-1964-68-Vol-XII",
+            "roman_start_pdf": 3,
+            "body_start_pdf": 37,
+            "roman_uppercase": True,
+        })
+        self.assertEqual(self.citation.pdf_page_to_citation_page(1, bib_roman), "")
+        self.assertEqual(self.citation.pdf_page_to_citation_page(3, bib_roman), "I")
+        self.assertEqual(self.citation.pdf_page_to_citation_page(34, bib_roman), "XXXII")
+        self.assertEqual(self.citation.pdf_page_to_citation_page(37, bib_roman), "1")
+        self.assertEqual(self.citation.pdf_page_to_citation_page(48, bib_roman), "12")
+        self.assertEqual(self.citation.citation_page_to_pdf_page("XXXII", bib_roman), 34)
+        self.assertEqual(self.citation.citation_page_to_pdf_page("12-15", bib_roman), 48)
+
+        # 2. Create project & library doc with dual-anchor bib
+        proj = self.storage.create_project({"name": "Beta5 Composite Proj"})
+        doc_lib = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "FRUS-1964-68-Vol-XII",
+            "filename": "FRUS-1964-68-Vol-XII.pdf",
+            "mime_type": "application/pdf",
+            "bib": {
+                "category": "book",
+                "title": "FRUS-1964-68-Vol-XII",
+                "roman_start_pdf": 3,
+                "body_start_pdf": 37,
+                "roman_uppercase": True,
+            },
+            "segments": [
+                {"id": "s_r32", "pdf_page": 34, "original": "Note on Covert Action", "translation": "秘密行动说明"},
+                {"id": "s_b12", "pdf_page": 48, "original": "Document 12 body text", "translation": "正文第12页内容"},
+            ],
+        })
+
+        # 3. Preview endpoint for library range (12-15) and manual external archive
+        st, _, lib_prev = self._request("POST", "/api/citations/format-preview", {
+            "doc_id": doc_lib["id"],
+            "page_number": "12-15",
+            "style": "chicago",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(lib_prev["pdf_page"], 48)
+        self.assertIn("12–15", lib_prev["formatted_cite"])
+
+        st, _, man_prev = self._request("POST", "/api/citations/format-preview", {
+            "manual_bib": {
+                "category": "archive",
+                "title": "FO 371/180200",
+                "archive_ref": "The National Archives (UK)",
+                "year": "1965",
+            },
+            "page_number": "22-24",
+            "style": "auto",
+        })
+        self.assertEqual(st, 200)
+        self.assertIn("FO 371/180200", man_prev["formatted_cite"])
+
+        # 4. Save composite footnote mixing discursive prose + library source + manual external archive
+        st, _, m_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "复合脚注与库外档案测试",
+            "citation_style": "lishi",
+        })
+        self.assertEqual(st, 200)
+        ms = m_res["manuscript"]
+        sec_id = ms["sections"][0]["id"]
+
+        st, _, upd = self._request("PUT", f"/api/sections/{sec_id}", {
+            "content_html": '<p>关于这一决策过程，学界已有讨论。<span class="fn-ref" data-fn-id="fn_comp">[1]</span></p>',
+            "footnotes": {
+                "fn_comp": {
+                    "id": "fn_comp",
+                    "custom_text": f"参见{lib_prev['formatted_cite']} 亦见{man_prev['formatted_cite']}",
+                    "sources": [
+                        {
+                            "kind": "library",
+                            "doc_id": doc_lib["id"],
+                            "doc_title": doc_lib["title"],
+                            "page_number": "12-15",
+                            "pdf_page": 48,
+                            "formatted_cite": lib_prev["formatted_cite"],
+                        },
+                        {
+                            "kind": "manual",
+                            "category": "archive",
+                            "title": "FO 371/180200",
+                            "archive_ref": "The National Archives (UK)",
+                            "year": "1965",
+                            "page_number": "22-24",
+                            "include_in_bib": True,
+                            "formatted_cite": man_prev["formatted_cite"],
+                            "bib_entry": man_prev["bib_entry"],
+                        },
+                    ],
+                }
+            },
+        })
+        self.assertEqual(st, 200)
+
+        # Both library doc and manual external archive appear in manuscript bibliography
+        bib_texts = [b["formatted_text"] for b in upd["manuscript"]["bibliography"]]
+        self.assertTrue(any("FRUS-1964-68-Vol-XII" in x for x in bib_texts))
+        self.assertTrue(any("FO 371/180200" in x for x in bib_texts))
+
+        # 5. Trace endpoint returns both sources with exact pdf_page=48 on library source
+        st, _, tr = self._request("GET", f"/api/manuscripts/{ms['id']}/footnotes/fn_comp/source")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(tr["source"]["sources"]), 2)
+        self.assertEqual(tr["source"]["sources"][0]["pdf_page"], 48)
+        self.assertEqual(tr["source"]["sources"][1]["kind"], "manual")
+
+        # 6. PDF page-context stepper endpoint returns exact bilingual text for PDF P.48
+        st, _, ctx = self._request("GET", f"/api/documents/{doc_lib['id']}/page-context?pdf_page=48")
+        self.assertEqual(st, 200)
+        self.assertTrue(ctx["found"])
+        self.assertEqual(ctx["page_number"], "12")
+        self.assertIn("正文第12页内容", ctx["translation"])
+
+    def test_18_v41_per_item_tracking_and_deletion_refresh(self):
+        """v4.1.0-beta.6: Per-item material_id citation badges (no whole-book bleed) and immediate badge clear on deletion."""
+        proj = self.storage.create_project({"name": "Beta6 Per-Item Tracking"})
+        doc = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "FRUS-1964-68-Vol-XII",
+            "filename": "FRUS-1964-68-Vol-XII.pdf",
+            "mime_type": "application/pdf",
+            "notes": (
+                "> 「第一条独立笔记引文。」\n> ——*FRUS-1964-68-Vol-XII*, 33\n\n"
+                "> 「第二条同书另一页笔记引文。」\n> ——*FRUS-1964-68-Vol-XII*, 120"
+            ),
+            "bib": {"category": "book", "title": "FRUS-1964-68-Vol-XII"},
+            "segments": [
+                {"id": "s33", "pdf_page": 33, "original": "Page 33 text", "translation": "第33页译文"},
+                {"id": "s120", "pdf_page": 120, "original": "Page 120 text", "translation": "第120页译文"},
+            ],
+        })
+
+        st, _, m_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "按条目精准追踪测试",
+            "citation_style": "lishi",
+        })
+        self.assertEqual(st, 200)
+        ms = m_res["manuscript"]
+        sec_id = ms["sections"][0]["id"]
+
+        st, _, mats0 = self._request("GET", f"/api/projects/{proj['id']}/materials?manuscript_id={ms['id']}")
+        self.assertEqual(st, 200)
+        note0 = next(n for n in mats0["notes"] if "第一条" in n["note"])
+        note1 = next(n for n in mats0["notes"] if "第二条" in n["note"])
+
+        st, _, _ = self._request("PUT", f"/api/sections/{sec_id}", {
+            "content_html": '<p>“第一条独立笔记引文。”<span class="fn-ref" data-fn-id="fn_n0">[1]</span></p>',
+            "footnotes": {
+                "fn_n0": {
+                    "id": "fn_n0",
+                    "material_id": note0["id"],
+                    "doc_id": doc["id"],
+                    "page_number": "33",
+                    "pdf_page": 33,
+                    "segment_id": "s33",
+                }
+            },
+        })
+        self.assertEqual(st, 200)
+
+        st, _, mats1 = self._request("GET", f"/api/projects/{proj['id']}/materials?manuscript_id={ms['id']}")
+        self.assertEqual(st, 200)
+        n0_after = next(n for n in mats1["notes"] if n["id"] == note0["id"])
+        n1_after = next(n for n in mats1["notes"] if n["id"] == note1["id"])
+        bib_after = next(b for b in mats1["bibliography"] if b["doc_id"] == doc["id"])
+        self.assertTrue(n0_after["cited_in_current"])
+        self.assertFalse(n1_after["cited_in_current"])
+        self.assertTrue(all(not e["cited_in_current"] for e in mats1["excerpts"]))
+        self.assertTrue(bib_after["cited_in_current"])
+
+        st, _, _ = self._request("PUT", f"/api/sections/{sec_id}", {
+            "content_html": "<p>正文已删除该处引文与脚注。</p>",
+            "footnotes": {},
+        })
+        self.assertEqual(st, 200)
+
+        st, _, mats2 = self._request("GET", f"/api/projects/{proj['id']}/materials?manuscript_id={ms['id']}")
+        self.assertEqual(st, 200)
+        n0_cleared = next(n for n in mats2["notes"] if n["id"] == note0["id"])
+        bib_cleared = next(b for b in mats2["bibliography"] if b["doc_id"] == doc["id"])
+        self.assertFalse(n0_cleared["cited_in_current"])
+        self.assertEqual(n0_cleared["cited_in"], [])
+        self.assertFalse(bib_cleared["cited_in_current"])
+
+
+    def test_19_v41_mineru_strict_paging_and_offset_trace_sync(self):
+        """v4.1.0-beta.12: MinerU strict physical-page extraction (preproc_blocks/middle.json) + calibrated offset OCR trace sync."""
+        import io
+        import zipfile
+        from core import llm_client
+
+        # 1. Build a mock MinerU Cloud ZIP containing BOTH middle.json (strict physical pages) and content_list.json (cross-page merged)
+        middle_obj = {
+            "pdf_info": [
+                {
+                    "page_idx": 0,
+                    "page_size": [1000, 1400],
+                    "preproc_blocks": [
+                        {"type": "text", "bbox": [100, 100, 900, 300], "lines": [{"spans": [{"content": "Page 1 exact text only."}]}]}
+                    ],
+                    "para_blocks": [
+                        {"type": "text", "bbox": [100, 100, 900, 300], "lines": [{"spans": [{"content": "Page 1 merged with Page 2!"}]}]}
+                    ],
+                },
+                {
+                    "page_idx": 1,
+                    "page_size": [1000, 1400],
+                    "preproc_blocks": [
+                        {"type": "text", "bbox": [100, 100, 900, 300], "lines": [{"spans": [{"content": "Page 2 exact text only."}]}]}
+                    ],
+                },
+            ]
+        }
+        content_list_obj = [
+            {"type": "text", "page_idx": 0, "text": "Page 1 merged with Page 2!"},
+            {"type": "text", "page_idx": 1, "text": "Remainder of Page 2"},
+        ]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("doc_content_list.json", json.dumps(content_list_obj))
+            zf.writestr("middle.json", json.dumps(middle_obj))
+        pages = llm_client._extract_pages_from_mineru_zip(buf.getvalue(), start_page=1)
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(pages[0]["pdf_page"], 1)
+        self.assertEqual(pages[0]["original"], "Page 1 exact text only.")
+        self.assertEqual(pages[1]["pdf_page"], 2)
+        self.assertEqual(pages[1]["original"], "Page 2 exact text only.")
+
+        # 2. Offset-calibrated trace sync: book page 13 -> PDF P.34 must return PDF P.34 OCR (NOT PDF P.13 library stamp!)
+        proj = self.storage.create_project({"name": "Beta12 Trace Sync"})
+        doc = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "China's First Hundred",
+            "filename": "chinas_first_hundred.pdf",
+            "mime_type": "application/pdf",
+            "segments": [
+                {"id": "seg_p13", "page_number": "13", "original": "HARTFORD PUBLIC LIBRARY STAMP", "translation": "哈特福德图书馆印章"},
+                {"id": "seg_p34", "page_number": "34", "original": "The Mission was launched while China was smarting...", "translation": "留美幼童计划由此启动……"},
+            ],
+            "bib": {"title": "China's First Hundred", "author": "Thomas E. LaFargue", "body_start_pdf": 22},
+        })
+        st, _, ms_res = self._request("POST", "/api/manuscripts", {"project_id": proj["id"], "title": "Offset Trace Test"})
+        self.assertEqual(st, 200)
+        ms = ms_res["manuscript"]
+        sec_id = ms["sections"][0]["id"]
+        fn_map = {
+            "fn_p13": {"id": "fn_p13", "doc_id": doc["id"], "doc_title": "China's First Hundred", "page_number": "13"},
+        }
+        st, _, _ = self._request(
+            "PUT",
+            f"/api/sections/{sec_id}",
+            {"title": "引言", "content_html": '<p>引文<span class="fn-ref" data-fn-id="fn_p13">[1]</span></p>', "footnotes": fn_map},
+        )
+        self.assertEqual(st, 200)
+        st, _, trace = self._request("GET", f"/api/manuscripts/{ms['id']}/footnotes/fn_p13/source")
+        self.assertEqual(st, 200)
+        src = trace.get("source") or trace
+        self.assertEqual(src["pdf_page"], 34)
+        self.assertIn("The Mission was launched", src["original"])
+        self.assertNotIn("HARTFORD PUBLIC LIBRARY", src["original"])
+
+
+    def test_20_v41_bib_lookup_harvard_loc_and_review_filter(self):
+        from unittest.mock import patch
+        from core import citation_formatter
+
+        # 1. Harvard LibraryCloud MODS JSON parsing (English + Chinese, skipping placeTerm code & author date)
+        harvard_payload = {
+            "items": {
+                "mods": [
+                    {
+                        "titleInfo": {"title": "China's First Hundred", "subTitle": "Educational Mission Students in the United States, 1872-1881"},
+                        "name": {"namePart": [{"#text": "LaFargue, Thomas E."}, {"@type": "date", "#text": "1900-1988"}]},
+                        "originInfo": {
+                            "place": {"placeTerm": [{"@type": "code", "#text": "wau"}, {"@type": "text", "#text": "Pullman, WA :"}]},
+                            "publisher": "Washington State University Press,",
+                            "dateIssued": "1987.",
+                        },
+                        "identifier": {"@type": "isbn", "#text": "0874220270 (pbk.)"},
+                    },
+                    {
+                        "titleInfo": {"title": "叫魂", "subTitle": "1768年中国妖术大恐慌"},
+                        "name": {"namePart": "孔飞力"},
+                        "originInfo": {
+                            "place": {"placeTerm": {"@type": "text", "#text": "上海 :"}},
+                            "publisher": "生活·读书·新知三联书店,",
+                            "dateIssued": "1999",
+                        },
+                    },
+                ]
+            }
+        }
+        h_cands = citation_formatter._parse_harvard_mods_json(harvard_payload)
+        self.assertEqual(len(h_cands), 2)
+        self.assertEqual(h_cands[0]["source"], "Harvard Library")
+        self.assertEqual(h_cands[0]["place"], "Pullman, WA")
+        self.assertEqual(h_cands[0]["publisher"], "Washington State University Press")
+        self.assertEqual(h_cands[0]["year"], "1987")
+        self.assertEqual(h_cands[0]["isbn"], "0874220270")
+        self.assertNotIn("1900", h_cands[0]["authors"])
+        self.assertEqual(h_cands[1]["title"], "叫魂：1768年中国妖术大恐慌")
+        self.assertEqual(h_cands[1]["place"], "上海")
+
+        # 2. Library of Congress SRU MODS XML parsing + HTML rate-limit guard
+        loc_xml = """<?xml version="1.0" encoding="UTF-8"?>
+        <zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/" xmlns:mods="http://www.loc.gov/mods/v3">
+          <zs:records><zs:record><zs:recordData>
+            <mods:mods>
+              <mods:titleInfo><mods:title>Soulstealers</mods:title><mods:subTitle>the Chinese sorcery scare of 1768</mods:subTitle></mods:titleInfo>
+              <mods:name type="personal"><mods:namePart>Kuhn, Philip A.</mods:namePart><mods:namePart type="date">1933-2016</mods:namePart></mods:name>
+              <mods:originInfo>
+                <mods:place><mods:placeTerm type="code">mau</mods:placeTerm><mods:placeTerm type="text">Cambridge, Mass. :</mods:placeTerm></mods:place>
+                <mods:publisher>Harvard University Press,</mods:publisher>
+                <mods:dateIssued>1990.</mods:dateIssued>
+              </mods:originInfo>
+              <mods:identifier type="isbn">9780674821514</mods:identifier>
+            </mods:mods>
+          </zs:recordData></zs:record></zs:records>
+        </zs:searchRetrieveResponse>"""
+        loc_cands = citation_formatter._parse_loc_mods_xml(loc_xml)
+        self.assertEqual(len(loc_cands), 1)
+        self.assertEqual(loc_cands[0]["source"], "Library of Congress")
+        self.assertEqual(loc_cands[0]["place"], "Cambridge, Mass.")
+        self.assertEqual(loc_cands[0]["publisher"], "Harvard University Press")
+        self.assertEqual(loc_cands[0]["year"], "1990")
+        self.assertEqual(loc_cands[0]["isbn"], "9780674821514")
+        # HTML rate-limit page must gracefully return []
+        self.assertEqual(citation_formatter._parse_loc_mods_xml("<!DOCTYPE html><html><body>Rate limit exceeded</body></html>"), [])
+
+        # 3. Crossref book mode filters to book/monograph & article/general mode demotes book reviews
+        seen_urls = []
+        def fake_http_json(url, **kwargs):
+            seen_urls.append(url)
+            if "api.lib.harvard.edu" in url:
+                return {"items": {"mods": harvard_payload["items"]["mods"][0]}}
+            if "api.crossref.org" in url:
+                return {
+                    "message": {
+                        "items": [
+                            {
+                                "type": "journal-article",
+                                "title": ["China's First Hundred: Educational Mission Students in the United States, 1872-1881. By Thomas E. LaFargue."],
+                                "container-title": ["Pacific Affairs"],
+                                "page": "123-124",
+                                "issued": {"date-parts": [[1943]]},
+                                "DOI": "10.2307/fake-review",
+                            },
+                            {
+                                "type": "journal-article",
+                                "title": ["The Chinese Educational Mission and Late Qing Reform"],
+                                "container-title": ["Journal of Asian Studies"],
+                                "author": [{"given": "Wei", "family": "Zhang"}],
+                                "page": "45-72",
+                                "issued": {"date-parts": [[2019]]},
+                                "DOI": "10.1017/fake-article",
+                            },
+                        ]
+                    }
+                }
+            if "openlibrary.org" in url:
+                return {
+                    "docs": [
+                        {
+                            "title": "China's First Hundred: Educational Mission Students in the United States, 1872-1881",
+                            "author_name": ["Thomas E. LaFargue"],
+                            "publisher": ["WSU Press"],
+                            "publish_place": ["Pullman"],
+                            "first_publish_year": 1987,
+                        }
+                    ]
+                }
+            return {}
+
+        def fake_http_raw(url, **kwargs):
+            seen_urls.append(url)
+            return loc_xml
+
+        with patch("core.llm_client._http_json", side_effect=fake_http_json),              patch("core.llm_client._http_raw", side_effect=fake_http_raw):
+            # Book mode: Crossref URL must enforce book/monograph filter; Harvard comes first; OpenLibrary duplicate deduped; review excluded
+            book_res = citation_formatter.lookup_web_bibliography("China's First Hundred", category="book")
+            self.assertTrue(any("filter=type:book,type:monograph,type:edited-book,type:reference-book" in u for u in seen_urls))
+            self.assertEqual(book_res[0]["source"], "Harvard Library")
+            self.assertTrue(any(c["source"] == "Library of Congress" for c in book_res))
+            self.assertFalse(any("疑似书评" in c["source"] for c in book_res))
+
+            # Article mode: genuine research article ranks above suspected book review
+            art_res = citation_formatter.lookup_web_bibliography("China's First Hundred", category="article")
+            self.assertEqual(len(art_res), 2)
+            self.assertEqual(art_res[0]["source"], "Crossref")
+            self.assertIn("Late Qing Reform", art_res[0]["title"])
+            self.assertEqual(art_res[1]["source"], "Crossref (疑似书评)")
+
+    def test_21_v41_writer_media_and_docx_tables_figures(self):
+        import base64
+        import json
+        import zipfile
+        import io
+        import urllib.request
+        from core import docx_exporter
+
+        # Minimal valid 1x1 red PNG
+        png_b64 = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        )
+        # 1. Upload via POST /api/writer/media
+        st, _, up = self._request("POST", "/api/writer/media", {
+            "filename": "test_fig.png",
+            "mime_type": "image/png",
+            "data_b64": f"data:image/png;base64,{png_b64}",
+        })
+        self.assertEqual(st, 200)
+        self.assertTrue(up["url"].startswith("/api/writer/media/wfig_"))
+        self.assertTrue(up["url"].endswith(".png"))
+
+        # 2. Download via GET /api/writer/media/<filename>
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{up['url']}", headers={"Host": f"127.0.0.1:{self.port}"})
+        with urllib.request.urlopen(req) as resp:
+            st_get, ct, raw_img = resp.status, resp.headers.get("Content-Type", ""), resp.read()
+        self.assertEqual(st_get, 200)
+        self.assertIn("image/png", ct)
+        self.assertEqual(raw_img[:8], b"\x89PNG\r\n\x1a\n")
+
+        # 3. Path traversal must be rejected
+        st_bad, _, _ = self._request("GET", "/api/writer/media/..%2Fdoculab.db")
+        self.assertEqual(st_bad, 400)
+
+        # 4. Export manuscript with structured academic three-line table + figure to native Word (.docx)
+        tbl_payload = {
+            "title": "1872—1875年留美幼童各批人数统计",
+            "headers": ["批次", "年份", "人数"],
+            "rows": [["第一批", "1872", "30"], ["第二批", "1873", "30"]],
+            "source": "据高宗鲁《中国幼童留美史》第42页整理。",
+            "note": "单位：人。",
+        }
+        fig_payload = {
+            "src": up["url"],
+            "title": "1872年留美幼童合影",
+            "width_pct": 75,
+            "source": "LaFargue, *China's First Hundred*, p. 28.",
+            "note": "原件藏于哈特福德公共图书馆。",
+        }
+        tbl_b64 = base64.b64encode(json.dumps(tbl_payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
+        fig_b64 = base64.b64encode(json.dumps(fig_payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
+        sec_html = (
+            f'<p>正文引述见表1与图1。</p>'
+            f'<div class="writer-acad-block writer-acad-table" contenteditable="false" data-acad-type="table" data-block-json="{tbl_b64}">'
+            f'<div>preview</div></div>'
+            f'<div class="writer-acad-block writer-acad-figure" contenteditable="false" data-acad-type="figure" data-block-json="{fig_b64}">'
+            f'<div>preview</div></div>'
+        )
+        ms = {
+            "title": "近代留美幼童史料考",
+            "author": "测试作者",
+            "citation_style": "lishi",
+            "docx_preset": "lishi_journal",
+            "sections": [{"id": "s1", "title": "一、统计与图像", "content_html": sec_html}],
+            "rendered_footnotes": [],
+            "bibliography": [],
+        }
+        docx_bytes = docx_exporter.export_manuscript_to_docx_bytes(ms)
+        with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
+            self.assertIsNone(zf.testzip())
+            names = zf.namelist()
+            self.assertIn("word/media/image1.png", names)
+            doc_xml = zf.read("word/document.xml").decode("utf-8")
+            rels_xml = zf.read("word/_rels/document.xml.rels").decode("utf-8")
+            ct_xml = zf.read("[Content_Types].xml").decode("utf-8")
+            self.assertIn("<w:tbl>", doc_xml)
+            self.assertIn('w:sz="12"', doc_xml)
+            self.assertIn('w:sz="6"', doc_xml)
+            self.assertIn("<w:tblHeader/>", doc_xml)
+            self.assertIn("表1 1872—1875年留美幼童各批人数统计", doc_xml)
+            self.assertIn("资料来源：据高宗鲁《中国幼童留美史》第42页整理。", doc_xml)
+            self.assertIn("<w:drawing>", doc_xml)
+            self.assertIn("图1 1872年留美幼童合影", doc_xml)
+            self.assertIn('Target="media/image1.png"', rels_xml)
+            self.assertIn('Extension="png"', ct_xml)
+
+    def test_22_v41_chicago17_multiauthor_and_punctuation(self):
+        from core import citation_formatter, manuscripts
+
+        # 1. Two inverted authors joined by commas (legacy) or semicolons (new Harvard/LoC)
+        bib2 = {
+            "category": "book",
+            "authors": "Kuhn, Philip A., Fairbank, John K.",
+            "title": "Modern China Studies",
+            "place": "Cambridge, MA",
+            "publisher": "Harvard University Press",
+            "year": "1990",
+            "translators": "John Smith, Jane Doe",
+        }
+        fn2 = citation_formatter.format_chicago_footnote(bib2, "42-45")
+        b2 = citation_formatter.format_chicago_bibliography(bib2)
+        self.assertEqual(
+            fn2,
+            "Philip A. Kuhn and John K. Fairbank, *Modern China Studies*, trans. John Smith and Jane Doe (Cambridge, MA: Harvard University Press, 1990), 42–45.",
+        )
+        self.assertEqual(
+            b2,
+            "Kuhn, Philip A., and John K. Fairbank. *Modern China Studies*. Translated by John Smith and Jane Doe. Cambridge, MA: Harvard University Press, 1990.",
+        )
+
+        # 2. Three authors (book + short note)
+        bib3 = {
+            "category": "article",
+            "authors": "Alice Wang; Bob Chen; Carol Lin",
+            "title": "Maritime Networks in Ming Fujian",
+            "container_title": "Journal of Asian Studies",
+            "volume": "78",
+            "issue": "2",
+            "year": "2019",
+            "pages": "301-328",
+        }
+        fn3 = citation_formatter.format_chicago_footnote(bib3, "310")
+        b3 = citation_formatter.format_chicago_bibliography(bib3)
+        self.assertEqual(
+            fn3,
+            'Alice Wang, Bob Chen, and Carol Lin, "Maritime Networks in Ming Fujian," *Journal of Asian Studies* 78, no. 2 (2019): 310.',
+        )
+        self.assertEqual(
+            b3,
+            'Wang, Alice, Bob Chen, and Carol Lin. "Maritime Networks in Ming Fujian." *Journal of Asian Studies* 78, no. 2 (2019): 301–328.',
+        )
+        # Short note for 3-author article: all 3 surnames + American comma inside quotes
+        short3, form3 = manuscripts._format_repeat_footnote(bib3, "315", "chicago", is_consecutive=False, same_page=False)
+        self.assertEqual(form3, "short")
+        self.assertEqual(short3, 'Wang, Chen, and Lin, "Maritime Networks in Ming," 315.')
+
+        # 3. Four authors (note uses et al., bib lists all 4, short note uses Last et al.)
+        bib4 = {
+            "category": "book",
+            "authors": "Alice Wang, Bob Chen, Carol Lin, David Wu",
+            "title": "Global Trade",
+            "place": "London",
+            "publisher": "Routledge",
+            "year": "2022",
+        }
+        self.assertTrue(citation_formatter.format_chicago_footnote(bib4, "12").startswith("Alice Wang et al., *Global Trade*"))
+        self.assertTrue(citation_formatter.format_chicago_bibliography(bib4).startswith("Wang, Alice, Bob Chen, Carol Lin, and David Wu."))
+        short4, _ = manuscripts._format_repeat_footnote(bib4, "18", "chicago", is_consecutive=False, same_page=False)
+        self.assertEqual(short4, "Wang et al., *Global Trade*, 18.")
+
+        # 4. Corporate author must NOT be inverted in bibliography
+        bib_corp = {
+            "category": "book",
+            "authors": "World Bank",
+            "title": "World Development Report",
+            "place": "Washington, DC",
+            "publisher": "World Bank",
+            "year": "2024",
+        }
+        self.assertTrue(citation_formatter.format_chicago_bibliography(bib_corp).startswith("World Bank. *World Development Report*."))
+
+        # 5. Upright Ibid. (CMOS 17th 14.34)
+        ibid_txt, ibid_form = manuscripts._format_repeat_footnote(bib4, "20", "chicago", is_consecutive=True, same_page=False)
+        self.assertEqual(ibid_form, "ibid")
+        self.assertEqual(ibid_txt, "Ibid., 20.")
+
+    def test_23_warehouse_grouping_and_dedup(self):
+        """v4.1.0-beta.22: Image-archive folder grouping vs PDF doc grouping + note/annotation dedup."""
+        from core import storage, manuscripts
+        proj = storage.create_project({"name": "Warehouse Grouping Test", "description": "Test folder vs PDF grouping"})
+        pid = proj["id"]
+
+        # 1. Two image archives inside Box/Folder "FCO 82 Box 14"
+        img1 = storage.create_document({
+            "project_id": pid,
+            "title": "IMG_001",
+            "filename": "IMG_001.jpg",
+            "file_relpath": "uploads/IMG_001.jpg",
+            "mime_type": "image/jpeg",
+            "custom_folder": "FCO 82 Box 14",
+            "segments": [{"id": "s1", "page_number": "1", "original": "Cabinet telegram", "user_note": "英国内阁电报要点"}],
+        })
+        img2 = storage.create_document({
+            "project_id": pid,
+            "title": "IMG_002",
+            "filename": "IMG_002.png",
+            "file_relpath": "uploads/IMG_002.png",
+            "mime_type": "image/png",
+            "custom_folder": "FCO 82 Box 14",
+            "segments": [{"id": "s1", "page_number": "1", "original": "FO minute", "user_note": ""}],
+        })
+        # 2. Single-page PDF placed in the SAME custom_folder — MUST NOT be grouped as image archive
+        pdf1 = storage.create_document({
+            "project_id": pid,
+            "title": "FCO+82_55_2",
+            "filename": "FCO+82_55_2.pdf",
+            "file_relpath": "uploads/FCO+82_55_2.pdf",
+            "mime_type": "application/pdf",
+            "custom_folder": "FCO 82 Box 14",
+            "segments": [{"id": "s1", "page_number": "1", "original": "Single page PDF text", "user_note": "单页PDF笔记内容"}],
+            "notes": "单页PDF笔记内容",
+        })
+        # 3. Unfiled image archive (no custom_folder) — falls back to document group
+        img3 = storage.create_document({
+            "project_id": pid,
+            "title": "Loose_Photo",
+            "filename": "Loose_Photo.jpg",
+            "file_relpath": "uploads/Loose_Photo.jpg",
+            "mime_type": "image/jpeg",
+            "custom_folder": "",
+            "segments": [{"id": "s1", "page_number": "1", "original": "Loose img", "user_note": "未归档照片笔记"}],
+        })
+
+        storage.update_document(img1["id"], {"custom_folder": "FCO 82 Box 14"})
+        storage.update_document(img2["id"], {"custom_folder": "FCO 82 Box 14"})
+        storage.update_document(pdf1["id"], {"custom_folder": "FCO 82 Box 14"})
+
+        storage.upsert_text_annotation(img2["id"], {
+            "segment_id": "s1",
+            "field": "original",
+            "start_offset": 0,
+            "end_offset": 9,
+            "anchor_text": "FO minute",
+            "comment": "重要手批",
+            "highlight_color": "yellow",
+        })
+        # Two annotations with identical text/comment on PDF (different offsets) to verify dedup
+        storage.upsert_text_annotation(pdf1["id"], {
+            "segment_id": "s1",
+            "field": "original",
+            "start_offset": 0,
+            "end_offset": 20,
+            "anchor_text": "Single page PDF text",
+            "comment": "批注A",
+            "highlight_color": "yellow",
+        })
+        storage.upsert_text_annotation(pdf1["id"], {
+            "segment_id": "s1",
+            "field": "original",
+            "start_offset": 25,
+            "end_offset": 45,
+            "anchor_text": "Single page PDF text",
+            "comment": "批注A",
+            "highlight_color": "yellow",
+        })
+
+        mats = manuscripts.get_project_materials(pid)
+        notes = mats["notes"]
+        anns = mats["annotations"]
+
+        # Verify image archives in folder -> group_type == "folder", group_title == "FCO 82 Box 14"
+        img1_notes = [n for n in notes if n["doc_id"] == img1["id"]]
+        self.assertEqual(len(img1_notes), 1)
+        self.assertEqual(img1_notes[0]["is_image"], True)
+        self.assertEqual(img1_notes[0]["group_type"], "folder")
+        self.assertEqual(img1_notes[0]["group_title"], "FCO 82 Box 14")
+        self.assertEqual(img1_notes[0]["item_type"], "note")
+
+        img2_anns = [a for a in anns if a["doc_id"] == img2["id"]]
+        self.assertEqual(len(img2_anns), 1)
+        self.assertEqual(img2_anns[0]["is_image"], True)
+        self.assertEqual(img2_anns[0]["group_type"], "folder")
+        self.assertEqual(img2_anns[0]["group_key"], img1_notes[0]["group_key"])
+        self.assertEqual(img2_anns[0]["item_type"], "annotation")
+
+        # Verify single-page PDF in same folder stays document-grouped (NOT image archive) + deduplicated
+        pdf_notes = [n for n in notes if n["doc_id"] == pdf1["id"]]
+        self.assertEqual(len(pdf_notes), 1, "Duplicate segment/doc notes on PDF must be deduplicated")
+        self.assertEqual(pdf_notes[0]["is_image"], False)
+        self.assertEqual(pdf_notes[0]["group_type"], "document")
+        self.assertEqual(pdf_notes[0]["group_key"], f"doc::{pdf1['id']}")
+
+        pdf_anns = [a for a in anns if a["doc_id"] == pdf1["id"]]
+        self.assertEqual(len(pdf_anns), 1, "Duplicate annotations on PDF must be deduplicated")
+        self.assertEqual(pdf_anns[0]["group_type"], "document")
+
+        # Verify unfiled image falls back to document group
+        img3_notes = [n for n in notes if n["doc_id"] == img3["id"]]
+        self.assertEqual(len(img3_notes), 1)
+        self.assertEqual(img3_notes[0]["is_image"], True)
+        self.assertEqual(img3_notes[0]["group_type"], "document")
+
+    def test_24_v394_to_v400_upgrade_migration_and_updater(self):
+        """v4.0.0: Lossless upgrade from v3.9.4 DB schema, version sync, and zero-JSON1 check."""
+        import os, re, sqlite3
+        from core import storage, manuscripts, server
+
+        self.assertEqual(server.APP_VERSION, "4.0.0")
+        self.assertEqual(server.RELEASE_DATE, "2026-12-27")
+
+        # Simulate a v3.9.4 DB state by dropping v4.0 tables, creating a pre-existing project+doc, then re-initializing
+        proj = storage.create_project({"name": "Legacy 3.9.4 Project", "description": "Must survive upgrade"})
+        doc = storage.create_document({
+            "project_id": proj["id"],
+            "title": "Ming Veritable Records",
+            "filename": "ming_shilu.pdf",
+            "file_relpath": "uploads/ming_shilu.pdf",
+            "mime_type": "application/pdf",
+            "segments": [{"id": "p1", "page_number": "12", "original": "太祖实录卷十二", "user_note": "旧版保留笔记"}],
+        })
+        conn = storage.get_conn()
+        try:
+            for tbl in ("manuscript_sections", "manuscripts", "academic_phrases", "writer_media"):
+                conn.execute(f"DROP TABLE IF EXISTS {tbl}")
+            conn.commit()
+        finally:
+            conn.close()
+
+        # Re-run v4.0.0 initialization (mirrors startup after upgrading from 3.9.4 -> 4.0.0)
+        storage.init_db()
+        manuscripts.init_manuscript_tables()
+
+        # Verify legacy project & document survived 100% intact
+        got_doc = storage.get_document(doc["id"])
+        self.assertIsNotNone(got_doc)
+        self.assertEqual(got_doc["title"], "Ming Veritable Records")
+        self.assertEqual(got_doc["segments"][0]["user_note"], "旧版保留笔记")
+
+        # Verify v4.0 manuscript & warehouse tables work seamlessly on the upgraded DB
+        ms = manuscripts.create_manuscript(proj["id"], "v4.0 升级后新论文")
+        self.assertTrue(ms["id"].startswith("ms_"))
+        mats = manuscripts.get_project_materials(proj["id"], current_manuscript_id=ms["id"])
+        self.assertEqual(len(mats["notes"]), 1)
+        self.assertEqual(mats["notes"][0]["group_type"], "document")
+
+        # Verify zero SQLite JSON1 functions across core/*.py
+        core_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "core")
+        for fn in os.listdir(core_dir):
+            if fn.endswith(".py"):
+                with open(os.path.join(core_dir, fn), "r", encoding="utf-8") as cf:
+                    content = cf.read()
+                self.assertIsNone(
+                    re.search(r"\bjson_(?:extract|each|tree|array|object|set|insert|replace|remove|valid)\s*\(", content),
+                    f"Forbidden SQLite JSON1 function found in core/{fn}",
+                )
+
 if __name__ == "__main__":
     unittest.main()

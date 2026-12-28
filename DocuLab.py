@@ -228,4 +228,15 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        import traceback
+        try:
+            storage.DATA_DIR.mkdir(parents=True, exist_ok=True)
+            with open(storage.DATA_DIR / "app.log", "a", encoding="utf-8") as _lf:
+                _lf.write(f"\n[DocuLab Startup Error {time.strftime('%Y-%m-%d %H:%M:%S')}]\n")
+                traceback.print_exc(file=_lf)
+        except Exception:
+            pass
+        raise

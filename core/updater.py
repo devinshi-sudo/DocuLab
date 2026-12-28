@@ -49,6 +49,7 @@ def pick_folder_native(prompt: str = "请选择 DocuLab 数据存储目录") -> 
             capture_output=True,
             text=True,
             timeout=120,
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if hasattr(subprocess, "CREATE_NO_WINDOW") else {}),
         )
         if res.returncode == 0 and (res.stdout or "").strip():
             return res.stdout.strip()

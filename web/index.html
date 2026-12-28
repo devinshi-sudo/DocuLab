@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>史师傅厨房 · AI 史料研读工作台</title>
   <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
-  <link rel="stylesheet" href="/styles.css?v=3.9.4" />
+  <link rel="stylesheet" href="/styles.css?v=4.0.0" />
+  <link rel="stylesheet" href="/writer.css?v=4.0.0" />
   <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
 </head>
 <body>
@@ -70,6 +71,7 @@
         <button class="nav-item active" data-view="workbench"><svg class="ui-ic"><use href="#ic-book"/></svg><span>文献研读</span></button>
         <button class="nav-item" data-view="projects"><svg class="ui-ic"><use href="#ic-library"/></svg><span>项目书库</span></button>
         <button class="nav-item" data-view="obsidian"><svg class="ui-ic"><use href="#ic-sync"/></svg><span>知识同步</span></button>
+        <button class="nav-item" data-view="writer"><svg class="ui-ic"><use href="#ic-edit"/></svg><span>论文写作</span></button>
         <button class="nav-item" data-view="providers"><svg class="ui-ic"><use href="#ic-sliders"/></svg><span>平台设置</span></button>
       </nav>
 
@@ -550,6 +552,517 @@
       </section>
 
       <!-- ==================== VIEW 3: OBSIDIAN ==================== -->
+      <!-- ==================== VIEW 3: WRITER (LAYER 4) ==================== -->
+      <section class="view" id="view-writer">
+        <header class="writer-topbar">
+          <div class="writer-topbar-left">
+            <select id="writerMsSelect" class="select-pill" title="切换当前项目下的论文草稿"></select>
+            <button type="button" class="btn btn-sm" id="btnWriterNewMs">+ 新建论文</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnWriterToggleMeta" title="编辑标题、作者、摘要与关键词">论文信息</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnWriterDelMs" title="删除当前论文">删除</button>
+            <span id="writerSaveBadge" class="writer-save-badge">就绪</span>
+          </div>
+          <div class="writer-topbar-right">
+            <select id="writerCiteStyle" class="select-pill" title="选择全文活体脚注与参考文献规范">
+              <option value="lishi">脚注：《历史研究》</option>
+              <option value="chicago">脚注：Chicago 17th</option>
+              <option value="auto">脚注：中英自动识别</option>
+            </select>
+            <select id="writerDocxPreset" class="select-pill" title="选择导出的 Word 文档排版模板">
+              <option value="lishi_journal">Word：《历史研究》期刊格式</option>
+              <option value="chicago_en">Word：Chicago 17th 英文格式</option>
+              <option value="thesis_cn">Word：学位论文通用格式</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-primary" id="btnWriterExportDocx">导出 Word (.docx)</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnWriterToggleRepo" title="展开或收起右侧史料仓库">史料仓库</button>
+          </div>
+        </header>
+
+        <div class="writer-body" id="writerBody">
+          <!-- Left: Section Outline -->
+          <aside class="writer-outline-pane">
+            <div class="writer-pane-head">
+              <span>章节大纲</span>
+              <button type="button" class="btn btn-xs" id="btnWriterAddSec">+ 章节</button>
+            </div>
+            <div class="writer-section-list" id="writerSectionList"></div>
+            <div class="writer-outline-footer">
+              <span id="writerTotalStats">0 字 · 0 脚注</span>
+            </div>
+          </aside>
+
+          <!-- Center: WYSIWYG Paper Editor -->
+          <div class="writer-editor-pane">
+            <div class="writer-format-bar">
+              <button type="button" class="writer-fmt-btn active" id="btnWriterToggleOutline" title="展开或收起左侧章节大纲（如同 Word 导航窗格）">☰ 大纲</button>
+              <button type="button" class="writer-fmt-btn" id="btnWriterUndo" title="撤销上一步操作 (Ctrl/Cmd+Z)" disabled>↶ 撤销</button>
+              <button type="button" class="writer-fmt-btn" id="btnWriterRedo" title="重做 (Ctrl/Cmd+Shift+Z)" disabled>↷ 重做</button>
+              <span class="writer-fmt-sep"></span>
+              <select class="writer-fmt-select" id="writerBlockStyle" title="切换当前段落样式">
+                <option value="P">正文段落</option>
+                <option value="H2">二级标题</option>
+                <option value="H3">三级标题</option>
+                <option value="BLOCKQUOTE">史料块引</option>
+              </select>
+              <button type="button" class="writer-fmt-btn" data-wfmt="bold" title="加粗"><strong>B</strong></button>
+              <button type="button" class="writer-fmt-btn" data-wfmt="italic" title="斜体"><em>I</em></button>
+              <button type="button" class="writer-fmt-btn" data-wfmt="underline" title="下划线"><u>U</u></button>
+              <button type="button" class="writer-fmt-btn" data-wfmt="fn" title="在光标处插入自定义或复合脚注">+ 自定义脚注</button>
+              <button type="button" class="writer-fmt-btn" id="btnWriterInsertTable" title="插入规范学术三线表（支持 Excel/CSV 粘贴，导出原生 Word 三线表）">+ 表格</button>
+              <button type="button" class="writer-fmt-btn" id="btnWriterInsertFigure" title="插入规范学术插图（支持本地上传或选用本项目史料图片，导出原生 Word 插图）">+ 图片</button>
+              <span class="writer-fmt-sep"></span>
+              <button type="button" class="writer-fmt-btn active" id="btnWriterViewMode" title="当前为全篇章节连贯显示，点击可切换为单章视图">连贯视图</button>
+              <button type="button" class="writer-fmt-btn" id="btnWriterBoardToggle" title="展开或收起「章节—史料分布看板」">分布看板</button>
+              <button type="button" class="writer-fmt-btn" id="btnWriterToggleTypo" title="选择本机已安装字体、字号、行距、首行缩进与自动同前引">排版字体 ▾</button>
+              <button type="button" class="writer-fmt-btn" id="btnWriterVerifyQuotes" title="全篇引文与第一层原件逐字核校">引文核校</button>
+              <button type="button" class="writer-fmt-btn" id="btnWriterAiAssist" title="联动项目术语表对选中段落进行学术润色或英译">AI 润色/英译</button>
+              <div class="writer-zoom-ctrl" title="拖动调节纸面与字体等比缩放（85%–300%，双击百分比恢复 100%，不影响导出 Word）">
+                <button type="button" class="writer-zoom-step" id="btnWriterZoomOut" title="缩小 10%">−</button>
+                <input type="range" class="writer-zoom-slider" id="writerZoomSlider" min="85" max="300" step="5" value="100" aria-label="文档缩放比例" />
+                <button type="button" class="writer-zoom-step" id="btnWriterZoomIn" title="放大 10%">+</button>
+                <span class="writer-zoom-val" id="writerZoomVal" title="双击恢复 100%">100%</span>
+              </div>
+              <button type="button" class="writer-fmt-btn" id="btnWriterFocus" title="隐藏左右栏专注写作">专注写作</button>
+            </div>
+
+            <div class="writer-typo-bar hidden" id="writerTypoBar">
+              <label class="writer-typo-item">中文字体
+                <select id="writerFontCn"><option value="">模板默认中文字体</option></select>
+              </label>
+              <label class="writer-typo-item">西文字体
+                <select id="writerFontEn"><option value="">模板默认西文字体</option></select>
+              </label>
+              <label class="writer-typo-item">字号
+                <select id="writerFontSize">
+                  <option value="10.5">10.5pt（五号）</option>
+                  <option value="11">11pt</option>
+                  <option value="12" selected>12pt（小四）</option>
+                  <option value="13">13pt</option>
+                  <option value="14">14pt（四号）</option>
+                  <option value="15">15pt（小三）</option>
+                  <option value="16">16pt（三号）</option>
+                </select>
+              </label>
+              <label class="writer-typo-item">行距
+                <select id="writerLineHeight">
+                  <option value="1.5">1.5 倍</option>
+                  <option value="1.75">1.75 倍</option>
+                  <option value="1.85" selected>1.85 倍</option>
+                  <option value="2">2.0 倍</option>
+                </select>
+              </label>
+              <label class="writer-typo-check" title="中文学术段落首行空两格（同步应用于导出的 Word 文档）">
+                <input type="checkbox" id="writerFirstIndent" checked />
+                <span>首行缩进两格</span>
+              </label>
+              <label class="writer-typo-check" title="连续引用同一文献时自动合并为「同前引」或「Ibid.」，非连续重复引用自动转为规范简写">
+                <input type="checkbox" id="writerAutoIbid" checked />
+                <span>自动同前引 / Ibid.</span>
+              </label>
+            </div>
+
+            <div class="writer-paper-scroll">
+              <!-- Collapsible Paper Metadata -->
+              <div class="writer-meta-card hidden" id="writerMetaCard">
+                <div class="writer-meta-grid">
+                  <div class="writer-meta-field">
+                    <label for="writerMetaTitle">论文主标题</label>
+                    <input type="text" id="writerMetaTitle" placeholder="输入论文标题" />
+                  </div>
+                  <div class="writer-meta-field">
+                    <label for="writerMetaSubtitle">副标题（选填）</label>
+                    <input type="text" id="writerMetaSubtitle" placeholder="选填" />
+                  </div>
+                  <div class="writer-meta-field">
+                    <label for="writerMetaAuthor">作者 / 单位（选填）</label>
+                    <input type="text" id="writerMetaAuthor" placeholder="如：张三（XX大学历史学系）" />
+                  </div>
+                  <div class="writer-meta-field">
+                    <label for="writerMetaKeywords">关键词（选填）</label>
+                    <input type="text" id="writerMetaKeywords" placeholder="多个关键词用分号分隔" />
+                  </div>
+                  <div class="writer-meta-field full">
+                    <label for="writerMetaAbstract">内容提要 / 摘要（选填）</label>
+                    <textarea id="writerMetaAbstract" placeholder="导出 Word 时将自动排版在正文之前"></textarea>
+                  </div>
+                </div>
+                <div class="writer-modal-actions">
+                  <button type="button" class="btn btn-sm btn-primary" id="btnWriterSaveMeta">保存论文信息</button>
+                </div>
+              </div>
+
+              <!-- Empty state when no manuscript exists -->
+              <div class="writer-paper hidden" id="writerNoMsState">
+                <div class="writer-empty-state">
+                  <p style="font-size:15px;font-weight:600;color:var(--text-main);margin-bottom:8px;">当前研究项目暂无论文草稿</p>
+                  <p style="margin-bottom:16px;">新建论文后，可直接从右侧「史料仓库」调取本项目所有高亮标注、个人笔记、规范书目与表达语料，一键插入正文并挂载活体脚注，最终导出符合期刊与学位论文规范的原生 Word (.docx) 文档。</p>
+                  <button type="button" class="btn btn-primary" id="btnWriterNewMsEmpty">+ 新建第一篇论文</button>
+                </div>
+              </div>
+
+              <!-- Chapter-Material Distribution Board -->
+              <div id="writerBoardView" class="writer-board-view hidden"></div>
+
+              <!-- WYSIWYG Paper Sheet -->
+              <div class="writer-paper" id="writerPaper">
+                <div id="writerSectionsContainer" class="writer-sections-container"></div>
+                <div id="writerFootnotesTray" class="writer-footnotes-tray hidden">
+                  <div class="writer-footnotes-tray-title">
+                    <span id="writerFootnotesTrayTitle">全篇活体脚注预览（导出 Word 时自动生成页底真脚注）</span>
+                  </div>
+                  <div id="writerFootnotesList"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Resizer for 史料仓库 -->
+          <div class="writer-repo-resizer" id="writerRepoResizer" role="separator" aria-orientation="vertical" title="左右拖动调整「史料仓库」宽度（双击恢复默认）"></div>
+
+          <!-- Right: 史料仓库 -->
+          <aside class="writer-repo-pane" id="writerRepoPane">
+            <div class="writer-pane-head">
+              <span>史料仓库</span>
+            </div>
+            <div class="writer-repo-search">
+              <input type="search" id="writerRepoSearchInput" placeholder="检索标注、笔记、原文或书目…" />
+            </div>
+            <div class="writer-repo-filter-bar" id="writerRepoFilterBar">
+              <label class="writer-typo-check">
+                <input type="checkbox" id="writerRepoUncitedOnly" />
+                <span>仅看本篇未引用史料</span>
+              </label>
+              <span id="writerRepoCount" style="color:var(--text-muted);font-size:11.5px;"></span>
+            </div>
+            <div class="writer-phrase-bar hidden" id="writerPhraseBar">
+              <select id="writerPhraseCatFilter" title="按写作功能筛选表达句式">
+                <option value="">全部功能分类</option>
+                <option value="intro">引言与立意</option>
+                <option value="review">文献评述</option>
+                <option value="analysis">史料分析</option>
+                <option value="transition">转折与限定</option>
+                <option value="conclusion">结论与延伸</option>
+              </select>
+              <button type="button" class="btn btn-xs btn-primary" id="btnWriterAddPhrase">+ 新增</button>
+            </div>
+            <div class="writer-repo-tabs">
+              <button type="button" class="writer-repo-tab active" data-rtab="materials">标注批注与笔记</button>
+              <button type="button" class="writer-repo-tab" data-rtab="bibliography">规范书目</button>
+              <button type="button" class="writer-repo-tab" data-rtab="phrases">表达语料</button>
+            </div>
+            <div class="writer-repo-subfilter" id="writerRepoSubfilter">
+              <button type="button" class="writer-subfilter-pill active" data-kind="all">全部</button>
+              <button type="button" class="writer-subfilter-pill" data-kind="annotation">标注批注</button>
+              <button type="button" class="writer-subfilter-pill" data-kind="note">个人笔记</button>
+            </div>
+            <div class="writer-repo-list" id="writerRepoList"></div>
+          </aside>
+        </div>
+
+        <!-- Modal: Insert / Edit Academic Three-Line Table -->
+        <div class="writer-modal-backdrop hidden" id="writerTableModal">
+          <div class="writer-modal-card writer-acad-modal-card">
+            <div class="writer-modal-title" id="writerTableModalTitle">插入规范学术三线表</div>
+            <div class="writer-meta-field">
+              <label for="writerTblTitle">表题（自动排在表格上方，序号如「表1」全文自动重排）</label>
+              <input type="text" id="writerTblTitle" placeholder="例如：1872—1875年留美幼童各批人数统计" />
+            </div>
+            <div class="writer-acad-paste-row">
+              <textarea id="writerTblPaste" rows="2" placeholder="可选：直接从 Excel / WPS / Numbers 复制表格内容粘贴到此处，点击右侧「解析填入」自动生成行列"></textarea>
+              <button type="button" class="btn btn-sm btn-soft" id="btnWriterTblParsePaste">解析填入</button>
+            </div>
+            <div class="writer-acad-grid-toolbar">
+              <span class="writer-acad-grid-hint">第一行为表头（导出 Word 自动设为三线表头并跨页重复）</span>
+              <div class="writer-acad-grid-btns">
+                <button type="button" class="btn btn-xs btn-ghost" id="btnWriterTblAddRow">+ 加行</button>
+                <button type="button" class="btn btn-xs btn-ghost" id="btnWriterTblDelRow">− 删行</button>
+                <button type="button" class="btn btn-xs btn-ghost" id="btnWriterTblAddCol">+ 加列</button>
+                <button type="button" class="btn btn-xs btn-ghost" id="btnWriterTblDelCol">− 删列</button>
+              </div>
+            </div>
+            <div class="writer-acad-grid-wrap" id="writerTblGridWrap"></div>
+            <div class="writer-meta-grid" style="margin-top:6px;">
+              <div class="writer-meta-field">
+                <label for="writerTblSource">资料来源（置表下，自动加「资料来源：/ Source:」）</label>
+                <input type="text" id="writerTblSource" placeholder="例如：据高宗鲁《中国幼童留美史》第42—45页整理。" />
+              </div>
+              <div class="writer-meta-field">
+                <label for="writerTblNote">表注（选填，置表下）</label>
+                <input type="text" id="writerTblNote" placeholder="例如：无此项留空，未发现以「—」标示。" />
+              </div>
+            </div>
+            <div class="writer-modal-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="btnWriterTblCancel">取消</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btnWriterTblSave">插入三线表</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal: Insert / Edit Academic Figure -->
+        <div class="writer-modal-backdrop hidden" id="writerFigureModal">
+          <div class="writer-modal-card writer-acad-modal-card">
+            <div class="writer-modal-title" id="writerFigureModalTitle">插入规范学术插图</div>
+            <div class="writer-meta-field">
+              <label for="writerFigTitle">图题（自动排在图片下方，序号如「图1」全文自动重排）</label>
+              <input type="text" id="writerFigTitle" placeholder="例如：1872年首批留美幼童赴美前合影" />
+            </div>
+            <div class="writer-meta-grid">
+              <div class="writer-meta-field">
+                <label for="writerFigFile">方式一：本地上传图片（PNG / JPG / WebP）</label>
+                <input type="file" id="writerFigFile" accept="image/png,image/jpeg,image/webp,image/gif" />
+              </div>
+              <div class="writer-meta-field">
+                <label for="writerFigProjectImg">方式二：直接选用本项目第一层史料图片</label>
+                <select id="writerFigProjectImg" class="select-pill">
+                  <option value="">— 选择本项目已导入的图像文献 —</option>
+                </select>
+              </div>
+            </div>
+            <div class="writer-fig-preview-wrap hidden" id="writerFigPreviewWrap">
+              <img id="writerFigPreviewImg" alt="插图预览" />
+            </div>
+            <div class="writer-meta-grid" style="margin-top:6px;">
+              <div class="writer-meta-field">
+                <label for="writerFigWidth">页面显示与 Word 导出宽度</label>
+                <select id="writerFigWidth" class="select-pill">
+                  <option value="50">50%（紧凑）</option>
+                  <option value="75" selected>75%（标准，推荐）</option>
+                  <option value="100">100%（通栏宽图）</option>
+                </select>
+              </div>
+              <div class="writer-meta-field">
+                <label for="writerFigNote">图注（选填）</label>
+                <input type="text" id="writerFigNote" placeholder="对图中细节、符号或尺度的补充说明" />
+              </div>
+            </div>
+            <div class="writer-meta-field">
+              <label for="writerFigSource">资料来源 / 版权出处（选用项目图片时自动带出规范书目）</label>
+              <input type="text" id="writerFigSource" placeholder="例如：Thomas E. LaFargue, China's First Hundred (1987), p. 28." />
+            </div>
+            <div class="writer-modal-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="btnWriterFigCancel">取消</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btnWriterFigSave">插入插图</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal: New Manuscript -->
+        <div class="writer-modal-backdrop hidden" id="writerNewMsModal">
+          <div class="writer-modal-card">
+            <div class="writer-modal-title">新建论文草稿</div>
+            <div class="writer-meta-field">
+              <label for="writerNewMsTitle">论文标题</label>
+              <input type="text" id="writerNewMsTitle" placeholder="例如：明清之际的海上贸易与地方社会" />
+            </div>
+            <div class="writer-meta-field">
+              <label for="writerNewMsAuthor">作者（选填）</label>
+              <input type="text" id="writerNewMsAuthor" placeholder="可稍后补充" />
+            </div>
+            <div class="writer-meta-field">
+              <label for="writerNewMsStyle">默认脚注规范</label>
+              <select id="writerNewMsStyle" class="select-pill">
+                <option value="lishi">《历史研究》规范</option>
+                <option value="chicago">Chicago 17th (Notes &amp; Bibliography)</option>
+                <option value="auto">中英自动识别</option>
+              </select>
+            </div>
+            <div class="writer-modal-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="btnWriterNewMsCancel">取消</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btnWriterNewMsOk">创建并开始写作</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal: Edit / Insert Custom or Composite Footnote -->
+        <div class="writer-modal-backdrop hidden" id="writerFnModal">
+          <div class="writer-modal-card wide" style="max-width:660px;">
+            <div class="writer-modal-title" id="writerFnModalTitle">编辑脚注内容</div>
+            <div class="writer-meta-field hidden" id="writerFnSinglePageRow">
+              <label for="writerFnSinglePage">关联文献页码（留空=不注页码；支持单页如 33、罗马页如 xxxii、或多页范围如 12-15）</label>
+              <input type="text" id="writerFnSinglePage" placeholder="例如：33、xxxii 或 12-15（留空不显示页码）" />
+            </div>
+            <div class="writer-meta-field">
+              <label for="writerFnTextInput">脚注正文（可自由撰写论述并穿插多条文献；英文书名/刊名用 *斜体* 标记）</label>
+              <textarea id="writerFnTextInput" rows="4" placeholder="输入论述文字或直接点击下方按钮插入书库文献 / 库外手工档案；单条书库脚注留空可恢复自动格式"></textarea>
+            </div>
+            <div class="writer-fn-tools">
+              <button type="button" class="btn btn-xs btn-soft" id="btnFnShowLibPick">+ 插入书库文献</button>
+              <button type="button" class="btn btn-xs btn-ghost" id="btnFnShowManual">+ 手工录入库外档案/书目</button>
+            </div>
+            <!-- Inline Subpanel A: Insert Library Source -->
+            <div class="writer-fn-subpanel hidden" id="writerFnLibPanel">
+              <div class="writer-meta-grid">
+                <div class="writer-meta-field">
+                  <label for="writerFnLibDocSelect">选择本项目书库文献</label>
+                  <select id="writerFnLibDocSelect"></select>
+                </div>
+                <div class="writer-meta-field">
+                  <label for="writerFnLibPageInput">页码（留空=无页码，支持 33 / xxxii / 12-15）</label>
+                  <input type="text" id="writerFnLibPageInput" placeholder="留空或输入页码/范围" />
+                </div>
+              </div>
+              <div class="writer-modal-actions" style="margin-top:6px;">
+                <button type="button" class="btn btn-xs btn-primary" id="btnWriterFnInsertLib">插入到脚注并绑定溯源</button>
+              </div>
+            </div>
+            <!-- Inline Subpanel B: Insert Manual External Archive / Book -->
+            <div class="writer-fn-subpanel hidden" id="writerFnManualPanel">
+              <div class="writer-meta-grid">
+                <div class="writer-meta-field">
+                  <label for="writerFnManCat">文献类型</label>
+                  <select id="writerFnManCat">
+                    <option value="archive">原始档案 / 档卷</option>
+                    <option value="book">专著 / 古籍</option>
+                    <option value="article">期刊论文</option>
+                  </select>
+                </div>
+                <div class="writer-meta-field">
+                  <label for="writerFnManAuthor">作者（档案可留空）</label>
+                  <input type="text" id="writerFnManAuthor" placeholder="如：张三 或 John Doe" />
+                </div>
+                <div class="writer-meta-field full">
+                  <label for="writerFnManTitle">文献题名 / 档案名称 *</label>
+                  <input type="text" id="writerFnManTitle" placeholder="如：FO 371/12345 或《明实录》" />
+                </div>
+                <div class="writer-meta-field">
+                  <label for="writerFnManPub">馆藏出处 / 出版社 / 刊名</label>
+                  <input type="text" id="writerFnManPub" placeholder="如：英国国家档案馆 / 中华书局" />
+                </div>
+                <div class="writer-meta-field">
+                  <label for="writerFnManYear">年代 / 出版年</label>
+                  <input type="text" id="writerFnManYear" placeholder="如：1965" />
+                </div>
+                <div class="writer-meta-field">
+                  <label for="writerFnManPage">页码（选填，支持 12-15）</label>
+                  <input type="text" id="writerFnManPage" placeholder="留空=不注页码" />
+                </div>
+                <div class="writer-meta-field" style="justify-content:flex-end;">
+                  <label class="writer-typo-check" style="margin-top:18px;">
+                    <input type="checkbox" id="writerFnManInBib" checked />
+                    <span>同时计入文末参考文献</span>
+                  </label>
+                </div>
+              </div>
+              <div class="writer-modal-actions" style="margin-top:6px;">
+                <button type="button" class="btn btn-xs btn-primary" id="btnWriterFnInsertManual">生成规范引文并插入</button>
+              </div>
+            </div>
+            <!-- Attached Sources Chips -->
+            <div class="writer-fn-chips hidden" id="writerFnSourcesList"></div>
+            <div class="writer-modal-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="btnWriterFnCancel">取消</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btnWriterFnOk">确定</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal: 1-Second Source Trace -->
+        <div class="writer-modal-backdrop hidden" id="writerTraceModal">
+          <div class="writer-modal-card wide">
+            <div class="writer-modal-head">
+              <div class="writer-modal-title" id="writerTraceTitle">原件溯源核对</div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="btn btn-sm btn-ghost" id="btnWriterTraceEditFn">编辑脚注文本</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="btnWriterTraceClose">关闭</button>
+              </div>
+            </div>
+            <div class="writer-trace-tabs hidden" id="writerTraceTabs"></div>
+            <div class="writer-trace-grid">
+              <div class="writer-trace-scan-col">
+                <div class="writer-trace-pdf-nav hidden" id="writerTracePdfNav">
+                  <button type="button" class="btn btn-xs btn-ghost" id="btnTracePrevPage">← 上一页</button>
+                  <span id="tracePdfPageLabel" style="font-size:12px;color:var(--text-muted);">PDF 第 1 页</span>
+                  <button type="button" class="btn btn-xs btn-ghost" id="btnTraceNextPage">下一页 →</button>
+                </div>
+                <div class="writer-trace-scan" id="writerTraceScan"></div>
+              </div>
+              <div class="writer-trace-text" id="writerTraceText"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal: Verbatim Quote Verification -->
+        <div class="writer-modal-backdrop hidden" id="writerVerifyModal">
+          <div class="writer-modal-card wide">
+            <div class="writer-modal-head">
+              <div class="writer-modal-title">全篇引文逐字核校报告</div>
+              <button type="button" class="btn btn-sm btn-ghost" id="btnWriterVerifyClose">关闭</button>
+            </div>
+            <div class="writer-verify-summary" id="writerVerifySummary"></div>
+            <div class="writer-verify-list" id="writerVerifyList"></div>
+          </div>
+        </div>
+
+        <!-- Modal: Glossary-Locked AI Polish / Translate -->
+        <div class="writer-modal-backdrop hidden" id="writerAiModal">
+          <div class="writer-modal-card wide">
+            <div class="writer-modal-head">
+              <div class="writer-modal-title">AI 学术润色与英译（自动锁定项目术语表）</div>
+              <button type="button" class="btn btn-sm btn-ghost" id="btnWriterAiClose">关闭</button>
+            </div>
+            <div class="writer-meta-grid">
+              <div class="writer-meta-field">
+                <label for="writerAiMode">处理模式</label>
+                <select id="writerAiMode">
+                  <option value="polish">中文学术润色（严守史实与原始引文不改）</option>
+                  <option value="translate_en">学术英译（Chicago 17th 风格 + 术语锁定）</option>
+                </select>
+              </div>
+              <div class="writer-meta-field">
+                <label for="writerAiHint">补充要求（选填）</label>
+                <input type="text" id="writerAiHint" placeholder="例如：语气更凝练、保留专有名词拼音等" />
+              </div>
+              <div class="writer-meta-field full">
+                <label for="writerAiInput">待处理段落（打开前选中正文会自动带入）</label>
+                <textarea id="writerAiInput" rows="4" placeholder="粘贴或先在正文选中一段文字"></textarea>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span id="writerAiMetaInfo" style="font-size:12px;color:var(--text-muted);"></span>
+              <button type="button" class="btn btn-sm btn-primary" id="btnWriterAiRun">开始处理</button>
+            </div>
+            <div class="writer-ai-result" id="writerAiResult"></div>
+            <div class="writer-modal-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="btnWriterAiCopy">复制结果</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btnWriterAiApply">替换选中段落</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal: New Academic Phrase -->
+        <div class="writer-modal-backdrop hidden" id="writerNewPhraseModal">
+          <div class="writer-modal-card">
+            <div class="writer-modal-title">新增学术表达语料</div>
+            <div class="writer-meta-field">
+              <label for="writerNewPhraseCat">写作功能分类</label>
+              <select id="writerNewPhraseCat">
+                <option value="intro">引言与立意</option>
+                <option value="review">文献评述</option>
+                <option value="analysis" selected>史料分析</option>
+                <option value="transition">转折与限定</option>
+                <option value="conclusion">结论与延伸</option>
+              </select>
+            </div>
+            <div class="writer-meta-field">
+              <label for="writerNewPhraseText">中/英文学术句式或模板表达</label>
+              <textarea id="writerNewPhraseText" rows="3" placeholder="例如：综合前述档案与地方志记载可见，…… / Taken together, these archival records suggest that ..."></textarea>
+            </div>
+            <div class="writer-meta-field">
+              <label for="writerNewPhraseNote">用法备注（选填）</label>
+              <input type="text" id="writerNewPhraseNote" placeholder="例如：用于史料互证段尾总结" />
+            </div>
+            <label class="writer-typo-check" style="margin-top:4px;">
+              <input type="checkbox" id="writerNewPhraseGlobal" checked />
+              <span>全局通用（在所有研究项目的论文写作中均可调用）</span>
+            </label>
+            <div class="writer-modal-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="btnWriterNewPhraseCancel">取消</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btnWriterNewPhraseOk">存入语料库</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" id="view-obsidian">
         <header class="topbar">
           <div class="topbar-left"><h2 class="view-title">Obsidian 联动</h2></div>
@@ -593,12 +1106,17 @@
             <div class="obs-actions">
               <button class="btn btn-ai-primary" id="btnObsWriteVault"><svg class="ui-ic ui-ic-sm"><use href="#ic-sync"/></svg>同步当前文献</button>
               <button class="btn btn-soft" id="btnObsSyncProject" title="增量同步当前项目全部已处理文献，并自动维护《项目名》_研究总览.md (MOC)"><svg class="ui-ic ui-ic-sm"><use href="#ic-layers"/></svg>同步整项目 + 总览 MOC</button>
-              <button class="btn btn-ghost" id="btnObsOpenUri">obsidian:// 新建</button>
               <button class="btn btn-ghost" id="btnObsCopyMd"><svg class="ui-ic ui-ic-sm"><use href="#ic-copy"/></svg>复制 Markdown</button>
               <button class="btn btn-ghost" id="btnObsCopyWord" title="复制为 Word 友好排版（富文本 HTML，粘贴进 Word 自动保留标题、Cambria 原文、译文与校注）"><svg class="ui-ic ui-ic-sm"><use href="#ic-file"/></svg>复制 Word 格式</button>
-              <button class="btn btn-ghost" id="btnObsDownloadMd"><svg class="ui-ic ui-ic-sm"><use href="#ic-download"/></svg>下载 .md</button>
-              <button class="btn btn-ghost" id="btnObsExportBib" title="导出本项目标准 BibTeX 书目文件，可直接导入 Zotero / LaTeX"><svg class="ui-ic ui-ic-sm"><use href="#ic-book"/></svg>导出 BibTeX</button>
-              <button class="btn btn-ghost" id="btnObsExportRis" title="导出本项目标准 RIS 书目文件，可直接导入 Zotero / EndNote"><svg class="ui-ic ui-ic-sm"><use href="#ic-book"/></svg>导出 RIS</button>
+              <details class="obs-more-menu" id="obsMoreExportMenu">
+                <summary class="btn btn-ghost">更多导出 ▾</summary>
+                <div class="obs-more-pop">
+                  <button type="button" class="obs-more-item" id="btnObsDownloadMd"><svg class="ui-ic ui-ic-sm"><use href="#ic-download"/></svg>下载 Markdown (.md)</button>
+                  <button type="button" class="obs-more-item" id="btnObsExportBib" title="导出本项目标准 BibTeX 书目文件，可直接导入 Zotero / LaTeX"><svg class="ui-ic ui-ic-sm"><use href="#ic-book"/></svg>导出 BibTeX 书目</button>
+                  <button type="button" class="obs-more-item" id="btnObsExportRis" title="导出本项目标准 RIS 书目文件，可直接导入 Zotero / EndNote"><svg class="ui-ic ui-ic-sm"><use href="#ic-book"/></svg>导出 RIS 书目</button>
+                  <button type="button" class="obs-more-item" id="btnObsOpenUri">通过 obsidian:// 协议新建</button>
+                </div>
+              </details>
             </div>
             <div id="obsSyncResult" class="status-banner hidden"></div>
           </div>
@@ -775,7 +1293,7 @@
                 <label class="inline-label">测试模型：</label>
                 <select id="testModelSelect" class="select-sm" style="min-width:200px;"></select>
                 <button class="btn btn-ai-primary btn-xs" id="btnTestProvider"><svg class="ui-ic ui-ic-xs"><use href="#ic-bolt"/></svg>测试连接并自动保存</button>
-                <button class="btn btn-soft btn-xs" id="btnSaveProvider"><svg class="ui-ic ui-ic-xs"><use href="#ic-save"/></svg>仅保存配置</button>
+                <button class="btn btn-ghost btn-xs" id="btnSaveProvider" title="不测试连通性，直接保存当前表单配置">跳过测试仅保存</button>
               </div>
               <div id="testConnStatus" class="test-status hidden"></div>
             </div>
@@ -988,6 +1506,7 @@
     <button class="sel-float-btn" id="btnSelAskQa"><svg class="ui-ic ui-ic-xs"><use href="#ic-chat"/></svg>问助手</button>
     <button class="sel-float-btn" id="btnSelToNote"><svg class="ui-ic ui-ic-xs"><use href="#ic-pin"/></svg>摘入笔记</button>
     <button class="sel-float-btn" id="btnSelToGlossary"><svg class="ui-ic ui-ic-xs"><use href="#ic-bookmark"/></svg>存为术语</button>
+    <button class="sel-float-btn" id="btnSelToPhrase" title="存入论文写作「表达语料库」"><svg class="ui-ic ui-ic-xs"><use href="#ic-edit"/></svg>存为表达</button>
     <span class="sel-float-sep"></span>
     <button class="sel-float-btn sel-fmt-btn" id="btnSelBold" title="加粗选中文字（导出 Markdown 保留 **文字**）"><strong>B</strong></button>
     <button class="sel-float-btn sel-fmt-btn" id="btnSelColorToggle" title="高亮底色或文字变色">高亮/变色 ▾</button>
@@ -1125,7 +1644,7 @@
         <button class="icon-btn" id="btnCloseBibModal">✕</button>
       </div>
       <div class="form-field" style="margin-bottom:8px;">
-        <label>联网自动补全（免费直连 Crossref / Open Library，输入书名、篇名、DOI 或 ISBN）</label>
+        <label>联网自动补全（免费直连哈佛图书馆 / 国会图书馆 / Crossref，按下方文献分类精准过滤书评）</label>
         <div class="input-with-btn">
           <input type="text" id="bibLookupQuery" placeholder="例如：书名 / 论文标题 / 10.xxxx/xxxx / ISBN" />
           <button class="btn btn-primary btn-xs" id="btnBibWebLookup"><svg class="ui-ic ui-ic-xs"><use href="#ic-search"/></svg>联网直查</button>
@@ -1187,8 +1706,19 @@
           <input type="text" id="bibDoiIsbn" placeholder="DOI 或 ISBN" />
         </div>
         <div class="form-field" style="margin-bottom:4px;">
-          <label>原书印刷页码偏移（原书页 = PDF页 + 偏移）</label>
-          <input type="number" id="bibPageOffset" value="0" placeholder="例如 PDF第15页=原书第1页，填 -14" />
+          <label>正文第 1 页对应 PDF 页码（推荐，如 PDF第37页=正文第1页，填 37）</label>
+          <input type="number" id="bibBodyStartPdf" min="0" value="0" placeholder="留 0 则使用传统偏移量" />
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>序言罗马页 i 对应 PDF 页码（选填，解决序言 i/ii/iii 校准）</label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="number" id="bibRomanStartPdf" min="0" value="0" placeholder="如 PDF第3页=罗马页i，填 3" style="flex:1;" />
+            <label class="checkbox-inline" style="margin:0;white-space:nowrap;font-size:12px;"><input type="checkbox" id="bibRomanUpper" /><span>大写 I/II</span></label>
+          </div>
+        </div>
+        <div class="form-field" style="margin-bottom:4px;">
+          <label>传统页码偏移（兼容旧设置：原书页 = PDF页 + 偏移）</label>
+          <input type="number" id="bibPageOffset" value="0" placeholder="例如 -14（已填正文起始页时可留 0）" />
         </div>
       </div>
       <div class="form-field" style="margin-top:8px;margin-bottom:10px;">
@@ -1277,7 +1807,7 @@
       </div>
       <div class="about-meta-card">
         <div class="about-meta-row" id="aboutDeveloperText">Developed by Devin Shi, with assistance of AI</div>
-        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-23</div>
+        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-27</div>
         <div class="about-actions-row">
           <button type="button" class="btn btn-soft btn-xs" id="btnAboutOpenDataDir">打开数据目录</button>
           <button type="button" class="btn btn-primary btn-xs" id="btnAboutImportUpdateZip">导入升级包 (.zip) 一键升级</button>
@@ -1337,6 +1867,20 @@
     </button>
   </div>
 
-  <script src="/app.js?v=3.9.4"></script>
+  <script src="/writer.js?v=4.0.0"></script>
+  <script src="/app.js?v=4.0.0"></script>
+
+  <!-- Unified Theme-Aware Dialog Modal (replaces native browser alert/confirm/prompt) -->
+  <div class="dl-dialog-backdrop hidden" id="doculabDialogModal" role="dialog" aria-modal="true">
+    <div class="dl-dialog-card">
+      <div class="dl-dialog-title" id="dlDialogTitle">提示</div>
+      <div class="dl-dialog-msg" id="dlDialogMsg"></div>
+      <input type="text" class="dl-dialog-input hidden" id="dlDialogInput" autocomplete="off" />
+      <div class="dl-dialog-actions">
+        <button type="button" class="btn btn-sm btn-ghost" id="dlDialogCancel">取消</button>
+        <button type="button" class="btn btn-sm btn-primary" id="dlDialogOk">确定</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

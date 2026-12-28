@@ -345,7 +345,7 @@
       </a>
       <nav class="nav-links">
         <a href="#preview">界面预览</a>
-        <a href="#architecture">三层架构</a>
+        <a href="#architecture">四层架构</a>
         <a href="#quickstart">快速上手</a>
         <a href="#open-source">开源与引用</a>
       </nav>
@@ -361,15 +361,15 @@
   <main class="container">
     <!-- Hero -->
     <section class="hero">
-      <div class="hero-badge">Version 3.9.0 · GNU AGPL-3.0 开源 · macOS &amp; Windows 原生安装包</div>
+      <div class="hero-badge">Version 4.0.0 · 发布日期 2026-12-27 · GNU AGPL-3.0 开源 · macOS &amp; Windows 原生安装包</div>
       <h1>把古籍、档案与 AI 精读<br />装进开箱即用的本地工作台</h1>
       <p class="hero-lead">
         DocuLab（史师傅厨房）是面向历史学与人文社科研究者的本地优先 AI 文献研读工作台。
-        无需配置复杂环境，打通「原件对照精读 → 课题术语记忆 → Obsidian 知识同步」完整学术动线。
+        无需配置复杂环境，打通「原件对照精读 → 课题术语记忆 → Obsidian 知识同步 → 论文写作与原生 Word 导出」四层完整学术闭环。
       </p>
       <div class="hero-actions">
-        <a class="btn btn-primary" id="btnDownloadRelease" href="#" target="_blank" rel="noopener">下载安装包 v3.9.0（Mac / Win）</a>
-        <a class="btn btn-soft" id="btnReadManual" href="./DocuLab_史师傅厨房_安装与使用说明书_v3.9.0.pdf" target="_blank" rel="noopener">阅读新手图文说明书 (PDF)</a>
+        <a class="btn btn-primary" id="btnDownloadRelease" href="#" target="_blank" rel="noopener">下载安装包 v4.0.0（Mac / Win）</a>
+        <a class="btn btn-soft" id="btnReadManual" href="./DocuLab_史师傅厨房_安装与使用说明书_v4.0.0.pdf" target="_blank" rel="noopener">阅读新手图文说明书 (PDF)</a>
         <a class="btn btn-ghost" id="btnViewRepo" href="#" target="_blank" rel="noopener">GitHub 源码 ↗</a>
       </div>
       <div class="hero-facts">
@@ -386,6 +386,7 @@
           <button class="sc-tab active" data-tab="workbench">01 文献研读层</button>
           <button class="sc-tab" data-tab="projects">02 项目记忆层</button>
           <button class="sc-tab" data-tab="obsidian">03 知识同步层</button>
+          <button class="sc-tab" data-tab="writer">04 论文写作层</button>
         </div>
         <div class="showcase-frame" id="showcaseFrame"></div>
         <div class="mock-caption" id="showcaseCaption"></div>
@@ -396,10 +397,10 @@
     <section class="section" id="architecture">
       <div class="section-head">
         <div class="section-eyebrow">Scholarly Workflow</div>
-        <h2 class="section-title">按史学研究习惯设计的三层闭环</h2>
+        <h2 class="section-title">按史学研究习惯设计的四层学术闭环</h2>
         <p class="section-sub">不做泛泛的对话套壳，每一项功能都围绕真实文献考证与笔记沉淀展开。</p>
       </div>
-      <div class="grid-3">
+      <div class="grid-2">
         <article class="card">
           <span class="card-num">01 文献研读层</span>
           <h3>原件与双语对照精读</h3>
@@ -431,6 +432,17 @@
             <li>内置与护眼主题统一的阅读预览，支持一键导出 BibTeX / RIS 标准书目</li>
           </ul>
         </article>
+        <article class="card">
+          <span class="card-num">04 论文写作层 · v4.0 全新升级</span>
+          <h3>从史料仓库直达原生 Word 成稿</h3>
+          <p>边查史料边写稿，自动维护活体脚注、学术图表与引文溯源，零依赖导出期刊与学位论文。</p>
+          <ul>
+            <li>85%–300% 全纸面等比缩放、可折叠章节大纲与可拖拽宽窄的智能归组「史料仓库」（按书/文章与图片档案文件夹折叠归组）</li>
+            <li>规范学术三线表（支持粘贴 Excel 数据）与插图自动编号，学术表达语料库一键插入</li>
+            <li>单源/复合活体脚注（《历史研究》/ Chicago 17th / 中英自动识别）、一键引文溯源与全篇核验</li>
+            <li>内置三套原生 Word（.docx）导出预设：期刊格式、Chicago 17th 英文格式与学位论文通用格式</li>
+          </ul>
+        </article>
       </div>
     </section>
 
@@ -447,13 +459,13 @@
           <ol class="step-list">
             <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载对应芯片的安装包（M 系列选 <code>AppleSilicon.dmg</code>，老款选 <code>Intel.dmg</code>），双击后将 <code>史师傅厨房.app</code> 拖入「应用程序」。</span></li>
             <li><span class="step-idx">2</span><span>首次打开若系统提示无法验证开发者，在应用图标上<strong>右键 → 打开</strong>确认一次即可（访问「文稿」时点「允许」）。</span></li>
-            <li><span class="step-idx">3</span><span><strong>老用户与日常升级</strong>：从 v3.6.0 升级时，首次启动按弹窗向导一键导入旧版目录（原目录不删除）；今后升级只需下载新版 <code>.dmg</code> 拖入替换，个人数据存放在 <code>文稿/DocuLab_Data</code> 毫发无损。</span></li>
+            <li><span class="step-idx">3</span><span><strong>老用户与日常升级</strong>：从 v3.9.4 / v3.6.0 升级时，首次启动按弹窗向导一键导入旧版目录（原目录不删除）；今后升级只需下载新版 <code>.dmg</code> 拖入替换，个人数据存放在 <code>文稿/DocuLab_Data</code> 毫发无损。</span></li>
           </ol>
         </div>
         <div class="card">
           <h3>Windows 安装与升级（Setup.exe）</h3>
           <ol class="step-list">
-            <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载 <code>DocuLab-v3.9.0-Windows-Setup.exe</code>，双击一路「下一步」完成安装（SmartScreen 蓝屏提示点「更多信息 → 仍要运行」）。</span></li>
+            <li><span class="step-idx">1</span><span>前往 GitHub Releases 下载 <code>DocuLab-v4.0.0-Windows-Setup.exe</code>，双击一路「下一步」完成安装（SmartScreen 蓝屏提示点「更多信息 → 仍要运行」）。</span></li>
             <li><span class="step-idx">2</span><span>自动创建桌面与开始菜单图标，双击无黑框静默启动并打开工作台，在左侧「平台设置」填入任意 API Key 测通即可使用。</span></li>
             <li><span class="step-idx">3</span><span><strong>老用户与日常升级</strong>：首次启动支持一键导入旧版 3.6.0 数据；今后升级直接运行新版 <code>Setup.exe</code> 覆盖安装，个人数据存放在 <code>文档/DocuLab_Data</code> 绝不受影响。</span></li>
           </ol>
@@ -461,7 +473,7 @@
       </div>
       <div class="notice-box" style="margin-top:18px;padding:16px 20px;">
         <p style="font-size:13.5px;color:var(--text-sub);">
-          <strong>轻量便携源码版（.zip）说明：</strong>若您习惯免安装或需要在 U 盘间拷贝运行（仅 ~1.5 MB，需本机 Python 3.8+），仍可在 Releases 下载 <code>DocuLab-v3.9.0-Portable-Mac-Win.zip</code>。便携版用户在「平台设置 → 常规与升级」中可直接使用「导入升级包 (.zip)」一键热更新。
+          <strong>轻量便携源码版（.zip）说明：</strong>若您习惯免安装或需要在 U 盘间拷贝运行（仅 ~1.5 MB，需本机 Python 3.8+），仍可在 Releases 下载 <code>DocuLab-v4.0.0-Portable-Mac-Win.zip</code>。便携版用户在「平台设置 → 常规与升级」中可直接使用「导入升级包 (.zip)」一键热更新。
         </p>
       </div>
     </section>
@@ -479,7 +491,7 @@
         <div>
           <h4 style="font-size:13.5px;color:var(--text-main);margin-bottom:6px;">如何致谢 / 引用本工具</h4>
           <div class="cite-box">
-            <span id="citationText">Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.9.0, 2026.</span>
+            <span id="citationText">Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 4.0.0, 2026.</span>
             <button type="button" class="btn-copy" id="btnCopyCite">复制引用</button>
           </div>
         </div>
@@ -513,7 +525,7 @@
       if (repoUrl) {
         dlBtn.href = `${repoUrl}/releases/latest`;
         repoBtn.href = repoUrl;
-        citeEl.textContent = `Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 3.9.0, 2026. Available at: ${repoUrl}`;
+        citeEl.textContent = `Devin Shi. DocuLab (史师傅厨房 · AI 史料研读工作台), Version 4.0.0, 2026. Available at: ${repoUrl}`;
       } else {
         dlBtn.href = "#quickstart";
         dlBtn.removeAttribute("target");
@@ -631,6 +643,39 @@
               <div class="mock-prose">自动生成带 YAML 属性、历史实体双向链接（如 <code>[[Johann Friedrich Bethmann]]</code>）与原件插图的标准 Obsidian 笔记，累加同步绝不覆盖你在 Obsidian 里写下的研究批注。</div>
             </div>
           </div>`
+      },
+      writer: {
+        img: "",
+        caption: "论文写作层（v4.0 全新升级）：85%–300% 全纸面等比缩放、规范学术三线表与插图、活体脚注溯源核验、智能归组「史料仓库」与三套原生 Word (.docx) 导出。",
+        mock: `
+          <div class="mock-ui">
+            <div class="mock-topbar">
+              <div class="mock-pills">
+                <span class="mock-pill">☰ 大纲</span>
+                <span class="mock-pill">+ 表格</span>
+                <span class="mock-pill">+ 图片</span>
+                <span class="mock-pill">缩放 120%</span>
+              </div>
+              <div class="mock-pills">
+                <span class="mock-pill">脚注：中英自动识别</span>
+                <span class="mock-pill primary">导出 Word (.docx)</span>
+              </div>
+            </div>
+            <div class="mock-split">
+              <div class="mock-pane">
+                <div class="mock-label">所见即所得纸面 · 自动编号三线表与活体脚注</div>
+                <div class="mock-prose" style="margin-top:6px;">
+                  正如斯科尔尼科夫所指出的，科技因素在冷战外交议程中具有隐性渗透性<sup>[1]</sup>。点击脚注即可一键溯源跳回原 PDF 页码核对，导出 Word 时自动生成标准页底真脚注与文末参考文献。
+                </div>
+                <div class="mock-note"><strong>[1]</strong> Eugene B. Skolnikoff, <em>Science, Technology, and American Foreign Policy</em> (Cambridge, MA: MIT Press, 1967), 30.</div>
+              </div>
+              <div class="mock-pane">
+                <div class="mock-label">史料仓库 · 按书/文章与图片档案文件夹智能归组</div>
+                <div class="mock-note"><strong>▾ 书目 · Skolnikoff (1967)</strong>（未用 1 / 共 3 条）<br/>[标注批注] 第 30 页 · 行内引用+脚注 / 块级引文+脚注 / 仅插脚注</div>
+                <div class="mock-note"><strong>▸ 文件夹 · TNA FCO 82 (Box 14)</strong>（共 6 条可引用图片档案）</div>
+              </div>
+            </div>
+          </div>`
       }
     };
 
@@ -639,6 +684,10 @@
       const frame = document.getElementById("showcaseFrame");
       const cap = document.getElementById("showcaseCaption");
       cap.textContent = cfg.caption;
+      if (!cfg.img) {
+        frame.innerHTML = cfg.mock;
+        return;
+      }
       const img = new Image();
       img.alt = key;
       img.style.cursor = "zoom-in";

@@ -7,6 +7,7 @@ import base64
 import gzip
 import hashlib
 import json
+import re
 import mimetypes
 import os
 import platform
@@ -18,11 +19,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from core import citation_formatter, llm_client, obsidian_exporter, storage, updater
+from core import citation_formatter, docx_exporter, llm_client, manuscripts, obsidian_exporter, storage, updater
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "3.9.4"
-RELEASE_DATE = "2026-12-23"
+APP_VERSION = "4.0.0"
+RELEASE_DATE = "2026-12-27"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, Optional[bytes], str]] = {}
 _STATIC_CACHE_LOCK = threading.Lock()
@@ -570,6 +571,78 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/projects/") and path.endswith("/notes"):
                 pid = path.split("/")[3]
                 return self._send_json(storage.get_project_notes(pid))
+            if path == "/api/system/fonts":
+                return self._send_json(manuscripts.list_system_fonts())
+            if path == "/api/phrases":
+                pid = (qs.get("project_id", [""])[0] or "").strip()
+                cat = (qs.get("category", [""])[0] or "").strip()
+                q = qs.get("q", [""])[0]
+                return self._send_json({
+                    "phrases": manuscripts.list_phrases(project_id=pid, category=cat, query=q),
+                    "categories": manuscripts.PHRASE_CATEGORIES,
+                })
+            if path.startswith("/api/projects/") and path.endswith("/materials"):
+                pid = path.split("/")[3]
+                q = qs.get("q", [""])[0]
+                style = (qs.get("style", ["lishi"])[0] or "lishi").strip().lower()
+                cur_mid = (qs.get("manuscript_id", [""])[0] or "").strip()
+                return self._send_json(
+                    manuscripts.get_project_materials(
+                        pid, query=q, citation_style=style, current_manuscript_id=cur_mid
+                    )
+                )
+            if path.startswith("/api/writer/media/"):
+                fname = urllib.parse.unquote(path[len("/api/writer/media/"):]).strip()
+                if not fname or not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", fname) or ".." in fname:
+                    return self._send_json({"error": "非法文件名"}, 400)
+                media_path = storage.UPLOADS_DIR / "writer_media" / fname
+                if not media_path.exists() or not media_path.is_file():
+                    return self._send_json({"error": "图片不存在"}, 404)
+                mime = mimetypes.guess_type(str(media_path))[0] or "application/octet-stream"
+                return self._serve_file_with_range(str(media_path), mime, head_only=False)
+            if path == "/api/manuscripts":
+                pid = qs.get("project_id", [""])[0]
+                if not pid:
+                    return self._send_json({"error": "缺少 project_id"}, 400)
+                return self._send_json({
+                    "manuscripts": manuscripts.list_manuscripts(pid),
+                    "presets": {k: v["label"] for k, v in docx_exporter.DOCX_PRESETS.items()},
+                })
+            if path.startswith("/api/manuscripts/") and path.endswith("/export-docx"):
+                mid = path.split("/")[3]
+                ms = manuscripts.get_manuscript(mid)
+                if not ms:
+                    return self._send_json({"error": "论文不存在"}, 404)
+                preset = (qs.get("preset", [""])[0] or "").strip() or None
+                docx_bytes = docx_exporter.export_manuscript_to_docx_bytes(ms, preset_override=preset)
+                safe_title = (ms.get("title") or "manuscript").strip().replace("/", "_").replace("\\", "_")[:60]
+                fname_utf8 = urllib.parse.quote(f"{safe_title}.docx")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                self.send_header("Content-Disposition", f'attachment; filename="DocuLab_Manuscript.docx"; filename*=UTF-8\'\'{fname_utf8}')
+                self.send_header("Content-Length", str(len(docx_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self._send_security_headers()
+                self.end_headers()
+                self.wfile.write(docx_bytes)
+                return
+            if path.startswith("/api/documents/") and path.endswith("/page-context"):
+                did = path.split("/")[3]
+                try:
+                    pg_int = int(qs.get("pdf_page", ["1"])[0])
+                except Exception:
+                    pg_int = 1
+                return self._send_json(manuscripts.get_document_page_context(did, pg_int))
+            if path.startswith("/api/manuscripts/") and "/footnotes/" in path and path.endswith("/source"):
+                parts = path.split("/")
+                mid = parts[3]
+                fn_id = parts[5] if len(parts) > 5 else ""
+                info = manuscripts.get_footnote_source(mid, fn_id)
+                return self._send_json({"source": info}) if info else self._send_json({"error": "未找到该脚注"}, 404)
+            if path.startswith("/api/manuscripts/"):
+                mid = path.split("/")[3]
+                ms = manuscripts.get_manuscript(mid)
+                return self._send_json({"manuscript": ms}) if ms else self._send_json({"error": "论文不存在"}, 404)
 
             if path.startswith("/api/projects/") and path.endswith("/bibliography"):
                 pid = path.split("/")[3]
@@ -1473,7 +1546,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 q = (body.get("query") or "").strip()
                 if not q:
                     return self._send_json({"error": "请输入书名、篇名、DOI 或 ISBN"}, 400)
-                cands = citation_formatter.lookup_web_bibliography(q, net_opts=_get_net_opts())
+                cat = (body.get("category") or "").strip().lower()
+                cands = citation_formatter.lookup_web_bibliography(q, net_opts=_get_net_opts(), category=cat)
                 return self._send_json({"candidates": cands})
 
             if path == "/api/ai/extract-bib":
@@ -1664,6 +1738,134 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 res["last_synced_at"] = time.time()
                 return self._send_json(res)
 
+            if path == "/api/citations/format-preview":
+                try:
+                    return self._send_json(manuscripts.format_citation_preview(body))
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+            if path == "/api/phrases":
+                try:
+                    phr = manuscripts.create_phrase(
+                        text=body.get("text") or "",
+                        project_id="" if body.get("is_global") else (body.get("project_id") or ""),
+                        category=body.get("category") or "analysis",
+                        lang=body.get("lang") or "",
+                        note=body.get("note") or "",
+                        source_doc_id=body.get("source_doc_id") or "",
+                    )
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                return self._send_json({"phrase": phr})
+
+            if path == "/api/writer/media":
+                data_b64 = (body.get("data_b64") or "").strip()
+                mime = (body.get("mime_type") or "image/png").strip().lower()
+                if "," in data_b64 and data_b64.startswith("data:"):
+                    header_part, data_b64 = data_b64.split(",", 1)
+                    m_mime = re.search(r"data:([^;]+);base64", header_part, re.IGNORECASE)
+                    if m_mime:
+                        mime = m_mime.group(1).strip().lower()
+                ext_map = {
+                    "image/png": ".png",
+                    "image/jpeg": ".jpg",
+                    "image/jpg": ".jpg",
+                    "image/webp": ".webp",
+                    "image/gif": ".gif",
+                }
+                if mime not in ext_map:
+                    return self._send_json({"error": "仅支持 PNG / JPG / WebP / GIF 格式图片"}, 400)
+                try:
+                    raw = base64.b64decode(data_b64)
+                except Exception:
+                    return self._send_json({"error": "图片数据解码失败"}, 400)
+                if not raw or len(raw) > 12 * 1024 * 1024:
+                    return self._send_json({"error": "图片为空或超过 12MB 限制"}, 400)
+                media_dir = storage.UPLOADS_DIR / "writer_media"
+                media_dir.mkdir(parents=True, exist_ok=True)
+                safe_name = f"wfig_{uuid.uuid4().hex[:12]}{ext_map[mime]}"
+                (media_dir / safe_name).write_bytes(raw)
+                return self._send_json({"url": f"/api/writer/media/{safe_name}", "filename": safe_name, "mime_type": mime})
+            if path == "/api/manuscripts":
+                pid = (body.get("project_id") or "").strip()
+                if not pid:
+                    return self._send_json({"error": "缺少 project_id"}, 400)
+                ms = manuscripts.create_manuscript(
+                    project_id=pid,
+                    title=body.get("title") or "未命名论文草稿",
+                    author=body.get("author") or "",
+                    citation_style=body.get("citation_style") or "lishi",
+                    docx_preset=body.get("docx_preset") or "lishi_journal",
+                )
+                return self._send_json({"manuscript": ms})
+
+            if path.startswith("/api/manuscripts/") and path.endswith("/verify-quotes"):
+                mid = path.split("/")[3]
+                report = manuscripts.verify_manuscript_quotes(mid)
+                if report is None:
+                    return self._send_json({"error": "论文不存在"}, 404)
+                return self._send_json(report)
+
+            if path.startswith("/api/manuscripts/") and path.endswith("/ai-assist"):
+                mid = path.split("/")[3]
+                ms = manuscripts.get_manuscript(mid)
+                if not ms:
+                    return self._send_json({"error": "论文不存在"}, 404)
+                text = (body.get("text") or "").strip()
+                if not text:
+                    return self._send_json({"error": "请先在正文中选中需要润色或英译的段落"}, 400)
+                mode = (body.get("mode") or "polish").strip().lower()
+                extra_hint = (body.get("instruction") or "").strip()
+                prov, model_id = _resolve_provider_model("translate", body)
+                if not prov:
+                    return self._send_json({"error": "尚未配置翻译/研读模型，请先在「平台设置」中配置"}, 400)
+                proj = storage.get_project(ms["project_id"])
+                domain_ctx = llm_client.build_domain_context(proj)
+                glossary_count = len((proj or {}).get("glossary") or [])
+                if mode == "translate_en":
+                    sys_prompt = (
+                        "You are an expert academic historian and translator preparing a manuscript for an international peer-reviewed journal "
+                        "(Chicago Manual of Style 17th ed.). Translate the user's Chinese academic paragraph into idiomatic, rigorous, publication-grade "
+                        "academic English. STRICTLY adhere to any terminology mappings in the Project Domain Context & Glossary below. "
+                        "Preserve all citation markers like [1] in their exact logical positions. Do NOT invent any historical facts or citations. "
+                        "Output ONLY the translated English text without commentary."
+                    )
+                else:
+                    sys_prompt = (
+                        "你是一位资深历史学期刊编辑。请对用户选中的学术论文段落进行克制、严谨的学术表达润色："
+                        "提升句式凝练度与论证衔接，严格保持原意、史实与直接引号内的原始史料一字不改，"
+                        "严格遵守下方项目术语表（Glossary）中的人名、地名与专有名词译法，保留所有脚注标记（如 [1]）。"
+                        "只输出润色后的正文，不要附加解释或客套话。"
+                    )
+                if domain_ctx:
+                    sys_prompt += f"\n\n{domain_ctx}"
+                user_msg = text if not extra_hint else f"补充要求：{extra_hint}\n\n原文段落：\n{text}"
+                result_text = llm_client.call_llm(
+                    prov,
+                    model_id,
+                    sys_prompt,
+                    user_msg,
+                    temperature=0.25,
+                    max_tokens=4096,
+                    net_opts=_get_net_opts(body, prov),
+                )
+                return self._send_json({
+                    "result": (result_text or "").strip(),
+                    "mode": mode,
+                    "glossary_count": glossary_count,
+                    "model": model_id,
+                })
+
+            if path.startswith("/api/manuscripts/") and path.endswith("/sections"):
+                mid = path.split("/")[3]
+                sec = manuscripts.create_section(
+                    manuscript_id=mid,
+                    title=body.get("title") or "",
+                    status=body.get("status") or "draft",
+                )
+                if not sec:
+                    return self._send_json({"error": "论文不存在"}, 404)
+                return self._send_json({"section": sec, "manuscript": manuscripts.get_manuscript(mid)})
+
             self._send_json({"error": "Not found"}, 404)
         except Exception as e:
             self._send_json({"error": str(e)}, 500)
@@ -1696,6 +1898,22 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     "annotation": ann,
                     "annotations": storage.list_document_annotations(doc_id),
                 })
+            if path.startswith("/api/manuscripts/") and path.endswith("/sections/reorder"):
+                mid = path.split("/")[3]
+                ids = body.get("section_ids") or []
+                manuscripts.reorder_sections(mid, ids)
+                return self._send_json({"manuscript": manuscripts.get_manuscript(mid)})
+            if path.startswith("/api/manuscripts/"):
+                mid = path.split("/")[3]
+                ms = manuscripts.update_manuscript(mid, body)
+                return self._send_json({"manuscript": ms}) if ms else self._send_json({"error": "论文不存在"}, 404)
+            if path.startswith("/api/sections/"):
+                sid = path.split("/")[3]
+                sec = manuscripts.update_section(sid, body)
+                if not sec:
+                    return self._send_json({"error": "章节不存在"}, 404)
+                ms = manuscripts.get_manuscript(sec["manuscript_id"])
+                return self._send_json({"section": sec, "manuscript": ms})
             if path.startswith("/api/documents/"):
                 doc = storage.update_document(path.split("/")[3], body)
                 return self._send_json({"document": doc}) if doc else self._send_json({"error": "文献不存在"}, 404)
@@ -1721,6 +1939,12 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     "ok": ok,
                     "annotations": storage.list_document_annotations(doc_id) if doc_id else [],
                 })
+            if path.startswith("/api/phrases/"):
+                return self._send_json({"ok": manuscripts.delete_phrase(path.split("/")[3])})
+            if path.startswith("/api/manuscripts/"):
+                return self._send_json({"ok": manuscripts.delete_manuscript(path.split("/")[3])})
+            if path.startswith("/api/sections/"):
+                return self._send_json({"ok": manuscripts.delete_section(path.split("/")[3])})
             if path.startswith("/api/documents/"):
                 keep_notes = qs.get("keep_notes", ["0"])[0].lower() in ("1", "true", "yes")
                 return self._send_json({"ok": storage.delete_document(path.split("/")[3], keep_notes=keep_notes), "keep_notes": keep_notes})
@@ -1731,5 +1955,6 @@ class DocuLabHandler(BaseHTTPRequestHandler):
 
 def create_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
     storage.init_db()
+    manuscripts.init_manuscript_tables()
     preload_static()
     return ThreadingHTTPServer((host, port), DocuLabHandler)
