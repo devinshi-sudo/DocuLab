@@ -6,17 +6,33 @@
 
 本次同步到 **4.0.0-XMU.1**，对应[原版提交 dfbc2d3](https://github.com/devinshi-sudo/DocuLab/commit/dfbc2d3ce87a150312036813332bb9b2c51eeeef)。新增「论文写作」，可从项目内的史料仓库引用批注和笔记，核验引文，插入三线表、图片，并导出带脚注的 Word 文稿。同步纳入 v3.9.1 至 v3.9.4 的文件夹整理、全文检索、引注格式、批量恢复和本地服务安全更新。
 
-升级前请选择完整备份并退出旧程序。Mac 用户解压新版 App ZIP，替换旧应用。Windows 用户如果已经安装，请先把 `%LOCALAPPDATA%\Programs\DocuLab-XMU` 改名备份，再运行新版 Setup.exe。新版沿用厦大版的数据目录和个人配置。
+## 从 Python 源码快速启动
 
-本版增加厦大 API 接入、首次启动配置和本地 OCR，文献及设置与原版分开保存。**源码包不含模型、Python 运行环境、推理依赖或安装程序。** 两个平台子目录内的说明描述完整发行包，使用源码请先读本页。
+下载并解压 `xmu` 分支后，进入 `DocuLab-XMU-4.0.0-source`。以下命令分别从这个目录执行。请使用 Python 3.11 或更高版本，保留平台目录中的 `core` 和 `web`。
 
-只需使用软件的师生请[登录厦大网盘下载完整安装包](https://box.xmu.edu.cn/share/0e357d2a618febc58136a39318)，无需重复下载模型。Mac 选 App ZIP，Windows 选 Setup.exe。Windows 首次使用本地 OCR 可能需要联网安装组件。使用学校服务请自行申请密钥，切勿将密钥写入代码或分享给他人。
+**Mac 终端**
+
+```bash
+cd "史师傅厨房-厦大专用版-Mac"
+python3 -B DocuLab.py
+```
+
+**Windows PowerShell**
+
+```powershell
+cd "史师傅厨房-厦大专用版-Windows"
+py -3 -B -X utf8 DocuLab.py
+```
+
+浏览器会自动打开工作台，默认地址为 `http://127.0.0.1:18765`。首次启动时选择 OCR 引擎和翻译与研读模型。退出时回到终端按 Ctrl+C。新版沿用厦大版的书库和配置，升级前请备份数据库和扫描件。
+
+**这里仅提供 Python 版源码及说明。** 运行工作台和使用远程模型无需下载本地权重。如需本机 MiniCPM-OCR，请按下文准备模型和推理环境。目录中的 HTML 说明书也介绍了云盘完整安装包的用法，源码运行请以本页为准。
 
 ## 1. 获取本地 OCR 模型
 
 仅使用远程服务可跳过模型下载。选择 OpenBMB 发布的 **MiniCPM-OCR-1.0 原始 BF16 版**，权重约 2.4 GiB。DSpark 辅助模型和 GGUF 量化文件不能替代该权重。请查阅模型仓库中的许可与说明。
 
-- [ModelScope 国内下载](https://modelscope.cn/models/OpenBMB/MiniCPM-OCR-1.0) · 在文件列表下载下列八项，放在同一文件夹中。构建 Mac 完整包另取 README.md 和 README_zh.md。
+- [ModelScope 国内下载](https://modelscope.cn/models/OpenBMB/MiniCPM-OCR-1.0) · 在文件列表下载下列八项，放在同一文件夹中。
 - [Hugging Face 文件列表](https://huggingface.co/openbmb/MiniCPM-OCR-1.0/tree/main) · 也可使用下方脚本自动下载并比对本次发行文件的 SHA-256。
 
 - `chat_template.jinja`
@@ -76,9 +92,8 @@ cd "史师傅厨房-厦大专用版-Mac"
 3. 在 Windows 目录用已安装 pip 的系统 Python 执行 `py -3 -m pip install --target runtime/pip_lib pip==26.0.1`。也可直接复用相同版本完整安装包的 runtime 和 models 两个目录。
 4. 双击启动批处理。首次选用 MiniCPM 时按界面提示联网准备推理组件，具体依赖见 core/windows_runtime.py。
 
-## 3. 构建与测试
+## 3. 测试
 
-- Mac 完整包需 Apple Silicon、Conda Python 3.13 基础环境及其包缓存、包含上列依赖的虚拟环境和 Xcode 命令行工具。在干净的 Mac 源码目录用该环境运行 `python build/prepare_minicpm_mac.py ../MiniCPM-OCR-1.0`，再运行 `bash build/stage_xmu.sh`。返回源码根目录，创建空的 安装包 目录，在其中新建 SHA256.txt 并写入一个空行（可用 `echo > 安装包/SHA256.txt`） 后运行 `bash packaging/mac_zip.sh`。脚本会生成并解压验证 App ZIP，需充足磁盘空间。签名为临时签名，未经 Apple 公证。
-- Windows 完整包的打包脚本在 Mac 上执行。先按上文补齐 Windows 目录中的 runtime 和 models，使用 Python 3.11+ 在该目录运行 `python3 -B build_windows.py --stage` 生成 release.json 和分享包。返回根目录，确认 安装包 目录存在，运行 `python3 packaging/win.py`，需要支持 Windows x64 目标的 clang。打包前清理模型下载缓存和无关文件。目录 packaging 含安装器源码，解压时请保留。
-- 分别进入平台目录执行 `python3 -B -m unittest discover -s tests` 和 `node tests/welcome.js`。Windows 可将 python3 换成 py -3。Windows 的 test_interpreter 需要完整 runtime 和模型。真实 OCR 测试还需要对应设备和依赖。
-- 不要把运行生成的用户数据、密钥、个人配置或数据库备份放入分享包。
+在对应平台目录运行 `python3 -B -m unittest discover -s tests -p "test_doculab_core.py"`、`python3 -B -m unittest discover -s tests -p "test_xmu.py"` 和 `node tests/welcome.js`。Windows 可将 `python3` 换成 `py -3`。在 Windows 备齐模型和 runtime 后，运行 `py -3 -B -m unittest discover -s tests` 可额外检查内置解释器。真实 OCR 测试还需要对应设备和推理依赖。
+
+请勿公开个人密钥、配置文件、文献库或数据库备份。
