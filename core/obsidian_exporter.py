@@ -1006,7 +1006,7 @@ def generate_project_bibtex(documents: List[Dict[str, Any]]) -> str:
             fields.append(("note", "; ".join(dict.fromkeys(str(x).strip() for x in note_bits))))
         lines = [f"@{btype}{{{key},"]
         for k, v in fields:
-            safe_v = v.replace("{", "\{").replace("}", "\}")
+            safe_v = v.replace("{", r"\{").replace("}", r"\}")
             lines.append(f"  {k} = {{{safe_v}}},")
         lines.append("}")
         entries.append("\n".join(lines))
