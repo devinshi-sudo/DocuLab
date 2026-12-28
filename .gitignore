@@ -1,0 +1,18 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# macOS / Windows OS files
+.DS_Store
+Thumbs.db
+
+# Local user data & build outputs
+data/
+dist/
+build_tmp/
+*.db
+*.db-wal
+*.db-shm
+.env

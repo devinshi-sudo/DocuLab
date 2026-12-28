@@ -22,8 +22,8 @@ from typing import Any, Dict, Optional, Tuple
 from core import citation_formatter, docx_exporter, llm_client, manuscripts, obsidian_exporter, storage, updater
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "4.0.0"
-RELEASE_DATE = "2026-12-27"
+APP_VERSION = "4.0.1"
+RELEASE_DATE = "2026-12-28"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, Optional[bytes], str]] = {}
 _STATIC_CACHE_LOCK = threading.Lock()

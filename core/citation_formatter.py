@@ -1338,7 +1338,7 @@ def extract_doi_from_text(text: str) -> str:
     m = re.search(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)", text)
     if not m:
         return ""
-    doi = m.group(1).rstrip(".,;:)\]}>\"'")
+    doi = m.group(1).rstrip(".,;:)]}>\"'")
     return doi if len(doi) >= 8 else ""
 
 

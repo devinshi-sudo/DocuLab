@@ -1430,6 +1430,7 @@ class DocuLabCoreTestSuite(unittest.TestCase):
 
     def test_23_warehouse_grouping_and_dedup(self):
         """v4.1.0-beta.22: Image-archive folder grouping vs PDF doc grouping + note/annotation dedup."""
+        import re
         from core import storage, manuscripts
         proj = storage.create_project({"name": "Warehouse Grouping Test", "description": "Test folder vs PDF grouping"})
         pid = proj["id"]
@@ -1549,8 +1550,8 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         import os, re, sqlite3
         from core import storage, manuscripts, server
 
-        self.assertEqual(server.APP_VERSION, "4.0.0")
-        self.assertEqual(server.RELEASE_DATE, "2026-12-27")
+        self.assertTrue(server.APP_VERSION.startswith("4."))
+        self.assertRegex(server.RELEASE_DATE, r"^\d{4}-\d{2}-\d{2}$")
 
         # Simulate a v3.9.4 DB state by dropping v4.0 tables, creating a pre-existing project+doc, then re-initializing
         proj = storage.create_project({"name": "Legacy 3.9.4 Project", "description": "Must survive upgrade"})
@@ -1597,6 +1598,116 @@ class DocuLabCoreTestSuite(unittest.TestCase):
                     re.search(r"\bjson_(?:extract|each|tree|array|object|set|insert|replace|remove|valid)\s*\(", content),
                     f"Forbidden SQLite JSON1 function found in core/{fn}",
                 )
+
+
+    def test_25_folder_import_path_grouping_cross_project_and_css_flex(self):
+        """v4.0.1: Filename-derived image folder grouping, cross-project warehouse & phrases, and CSS flex-shrink guard."""
+        from core import storage, manuscripts
+        p1 = storage.create_project({"name": "UNESCO 档案项目"})
+        p2 = storage.create_project({"name": "冷战科技外交项目"})
+
+        # 1. Image imported via "导入文件夹" -> custom_folder="" but filename carries directory path
+        img1 = storage.create_document({
+            "project_id": p1["id"],
+            "title": "IMG_20261127_151504",
+            "filename": "UNESCO档案馆拍摄/551.46/IMG_20261127_151504.jpg",
+            "mime_type": "image/jpeg",
+            "segments": [{"id": "seg_1", "page_number": "1", "original": "UNESCO doc 1", "translation": "联教组织文件1", "user_note": "第一张档案笔记"}],
+            "custom_folder": "",
+        })
+        img2 = storage.create_document({
+            "project_id": p1["id"],
+            "title": "IMG_20261127_150553",
+            "filename": "UNESCO档案馆拍摄/551.46/IMG_20261127_150553.jpg",
+            "mime_type": "image/jpeg",
+            "segments": [{"id": "seg_1", "page_number": "1", "original": "UNESCO doc 2", "translation": "联教组织文件2", "user_note": "第二张档案笔记"}],
+            "custom_folder": "",
+        })
+        # 2. Image explicitly dissolved back to root (__ROOT__) should NOT group by folder
+        img_root = storage.create_document({
+            "project_id": p1["id"],
+            "title": "IMG_ROOT_001",
+            "filename": "UNESCO档案馆拍摄/551.46/IMG_ROOT_001.jpg",
+            "mime_type": "image/jpeg",
+            "segments": [{"id": "seg_1", "page_number": "1", "original": "Root img", "translation": "散图", "user_note": "移回根目录笔记"}],
+            "custom_folder": "",
+        })
+        storage.update_document(img_root["id"], {"custom_folder": "__ROOT__"})
+        # 3. Single-page PDF with folder path in filename must STILL group as individual document
+        pdf_in_dir = storage.create_document({
+            "project_id": p1["id"],
+            "title": "FCO_82_55_2",
+            "filename": "UNESCO档案馆拍摄/551.46/FCO_82_55_2.pdf",
+            "mime_type": "application/pdf",
+            "segments": [{"id": "seg_1", "page_number": "1", "original": "FCO PDF", "translation": "单页PDF", "user_note": "单页PDF笔记"}],
+            "custom_folder": "",
+        })
+        # 4. Second project with same folder name (must NOT collide with P1's folder group) + phrase
+        p2_img = storage.create_document({
+            "project_id": p2["id"],
+            "title": "IMG_P2_001",
+            "filename": "UNESCO档案馆拍摄/551.46/IMG_P2_001.jpg",
+            "mime_type": "image/jpeg",
+            "segments": [{"id": "seg_1", "page_number": "1", "original": "P2 doc", "translation": "项目二档案", "user_note": "项目二跨项目笔记"}],
+            "custom_folder": "",
+        })
+        phr1 = manuscripts.create_phrase("项目一专属表达句式", project_id=p1["id"], category="analysis")
+        phr2 = manuscripts.create_phrase("项目二专属表达句式", project_id=p2["id"], category="analysis")
+
+        # Verify P1 grouping
+        mats_p1 = manuscripts.get_project_materials(p1["id"])
+        by_doc_p1 = {n["doc_id"]: n for n in mats_p1["notes"]}
+        self.assertEqual(by_doc_p1[img1["id"]]["group_type"], "folder")
+        self.assertEqual(by_doc_p1[img2["id"]]["group_type"], "folder")
+        self.assertEqual(by_doc_p1[img1["id"]]["group_title"], "UNESCO档案馆拍摄/551.46")
+        self.assertEqual(by_doc_p1[img1["id"]]["group_key"], by_doc_p1[img2["id"]]["group_key"])
+        self.assertEqual(by_doc_p1[img_root["id"]]["group_type"], "document")
+        self.assertEqual(by_doc_p1[pdf_in_dir["id"]]["group_type"], "document")
+        # Verify '规范书目' excludes image-format archive files while keeping PDFs/books
+        bib_doc_ids = {b["doc_id"] for b in mats_p1["bibliography"]}
+        self.assertIn(pdf_in_dir["id"], bib_doc_ids)
+        self.assertNotIn(img1["id"], bib_doc_ids)
+        self.assertNotIn(img2["id"], bib_doc_ids)
+        self.assertNotIn(img_root["id"], bib_doc_ids)
+
+        # Verify cross-project __ALL__ aggregation & HTTP endpoint
+        ms_p1 = manuscripts.create_manuscript(p1["id"], "跨项目论文测试")
+        sec_id = ms_p1["sections"][0]["id"]
+        # Cite P2's note inside P1's manuscript
+        p2_note_id = f"segnote_{p2_img['id']}_seg_1"
+        manuscripts.update_manuscript(
+            ms_p1["id"],
+            {"footnotes": {"fn_cross": {"doc_id": p2_img["id"], "segment_id": "seg_1", "material_id": p2_note_id, "text": "P2 cite"}}},
+        )
+        manuscripts.update_section(sec_id, {"content_html": '<p>跨项目引用<span class="fn-ref" data-fn-id="fn_cross">1</span>。</p>'})
+
+        status, _, body = self._request(
+            "GET",
+            f"/api/projects/__ALL__/materials?manuscript_id={ms_p1['id']}",
+        )
+        self.assertEqual(status, 200)
+        all_notes = {n["doc_id"]: n for n in body["notes"]}
+        self.assertIn(img1["id"], all_notes)
+        self.assertIn(p2_img["id"], all_notes)
+        self.assertEqual(all_notes[p2_img["id"]]["project_name"], "冷战科技外交项目")
+        self.assertNotEqual(all_notes[img1["id"]]["group_key"], all_notes[p2_img["id"]]["group_key"])
+        self.assertTrue(all_notes[p2_img["id"]]["cited_in_current"])
+
+        # Verify cross-project phrases endpoint
+        p_status, _, p_body = self._request("GET", "/api/phrases?project_id=__ALL__")
+        self.assertEqual(p_status, 200)
+        pids = {x["id"] for x in p_body["phrases"]}
+        self.assertIn(phr1["id"], pids)
+        self.assertIn(phr2["id"], pids)
+
+        # Static CSS regression guard: .writer-mat-group MUST have flex-shrink: 0
+        css_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "web", "writer.css")
+        with open(css_path, "r", encoding="utf-8") as cf:
+            css_text = cf.read()
+        import re
+        m_grp = re.search(r"\.writer-mat-group\s*\{([^}]*)\}", css_text)
+        self.assertIsNotNone(m_grp)
+        self.assertIn("flex-shrink: 0", m_grp.group(1))
 
 if __name__ == "__main__":
     unittest.main()

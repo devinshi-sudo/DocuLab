@@ -33,6 +33,8 @@
     systemFonts: null,
     activeRepoTab: "materials",
     repoKindFilter: "all",
+    repoProjectScope: "__CURRENT__",
+    allProjects: [],
     expandedRepoGroups: new Set(),
     repoGroupsInitialized: false,
     repoQuery: "",
@@ -952,7 +954,10 @@
 
         const langBadge = document.createElement("span");
         langBadge.className = "writer-mat-page";
-        langBadge.textContent = p.project_id ? (p.lang === "en" ? "EN · 本项目" : "中 · 本项目") : (p.lang === "en" ? "EN · 全局" : "中 · 全局");
+        const projLabel = p.project_id
+          ? (wState.repoProjectScope === "__ALL__" && p.project_name ? p.project_name : "本项目")
+          : "全局";
+        langBadge.textContent = (p.lang === "en" ? "EN · " : "中 · ") + projLabel;
         head.appendChild(langBadge);
         card.appendChild(head);
 
@@ -1031,6 +1036,13 @@
       docEl.title = item.doc_title || "";
       head.appendChild(docEl);
 
+      if (wState.repoProjectScope === "__ALL__" && item.project_name) {
+        const pBadge = document.createElement("span");
+        pBadge.className = "writer-proj-badge";
+        pBadge.textContent = item.project_name;
+        pBadge.title = `所属项目：${item.project_name}`;
+        head.appendChild(pBadge);
+      }
       if (item.page_number) {
         const pgEl = document.createElement("span");
         pgEl.className = "writer-mat-page";
@@ -1109,7 +1121,7 @@
       if (!items.length) {
         list.innerHTML = wState.uncitedOnly && rawItems.length > 0
           ? '<div class="writer-empty-state">当前分类下的素材均已在本篇论文中引用。</div>'
-          : '<div class="writer-empty-state">当前项目暂无文献书目。</div>';
+          : '<div class="writer-empty-state">当前范围暂无书籍或论文书目（图片档案已自动过滤）。</div>';
         return;
       }
       items.forEach((item) => appendFlatCard(item, "bibliography"));
@@ -1160,6 +1172,7 @@
           key: gKey,
           type: isFolderGroup ? "folder" : "document",
           title: gTitle,
+          projectName: it.project_name || "",
           items: [],
           uncitedCount: 0,
         });
@@ -1209,8 +1222,18 @@
       const titleSpan = document.createElement("span");
       titleSpan.className = "writer-mat-group-title";
       titleSpan.textContent = grp.title;
-      titleSpan.title = grp.title;
+      titleSpan.title = grp.projectName && wState.repoProjectScope === "__ALL__"
+        ? `[${grp.projectName}] ${grp.title}`
+        : grp.title;
       headBtn.appendChild(titleSpan);
+
+      if (wState.repoProjectScope === "__ALL__" && grp.projectName) {
+        const pBadge = document.createElement("span");
+        pBadge.className = "writer-proj-badge";
+        pBadge.textContent = grp.projectName;
+        pBadge.title = `所属项目：${grp.projectName}`;
+        headBtn.appendChild(pBadge);
+      }
 
       const statSpan = document.createElement("span");
       statSpan.className = "writer-mat-group-stat";
@@ -1249,12 +1272,13 @@
         meta.appendChild(kindBadge);
 
         if (grp.type === "folder") {
-          const fname = item.filename || item.doc_title || "";
-          if (fname) {
+          const rawFname = String(item.filename || item.doc_title || "").replace(/\\/g, "/").trim();
+          const shortFname = rawFname.includes("/") ? rawFname.split("/").filter(Boolean).pop() : rawFname;
+          if (shortFname) {
             const fileBadge = document.createElement("span");
             fileBadge.className = "writer-mat-file";
-            fileBadge.textContent = fname;
-            fileBadge.title = fname;
+            fileBadge.textContent = shortFname;
+            fileBadge.title = rawFname;
             meta.appendChild(fileBadge);
           }
         }
@@ -1348,6 +1372,56 @@
     }
   }
   // ---------------- Data Loading & Saving ----------------
+  function getEffectiveRepoProjectId() {
+    const sc = wState.repoProjectScope || "__CURRENT__";
+    if (sc === "__ALL__") return "__ALL__";
+    if (sc === "__CURRENT__") return wState.projectId || "";
+    return sc;
+  }
+
+  function renderProjectScopeSelect() {
+    const sel = $("writerRepoProjectScope");
+    if (!sel) return;
+    const projects = Array.isArray(wState.allProjects) ? wState.allProjects : [];
+    const curProj = projects.find((p) => p.id === wState.projectId);
+    const curLabel = curProj ? `当前项目 · ${curProj.name}` : "当前项目";
+    const prevVal = wState.repoProjectScope || "__CURRENT__";
+    sel.innerHTML = "";
+
+    const optCur = document.createElement("option");
+    optCur.value = "__CURRENT__";
+    optCur.textContent = curLabel;
+    sel.appendChild(optCur);
+
+    const optAll = document.createElement("option");
+    optAll.value = "__ALL__";
+    optAll.textContent = "全部项目（跨项目）";
+    sel.appendChild(optAll);
+
+    projects.forEach((p) => {
+      if (!p || !p.id || p.id === wState.projectId) return;
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.name || p.id;
+      sel.appendChild(opt);
+    });
+
+    const validVals = new Set(["__CURRENT__", "__ALL__", ...projects.map((p) => p.id)]);
+    const nextVal = validVals.has(prevVal) ? prevVal : "__CURRENT__";
+    wState.repoProjectScope = nextVal;
+    sel.value = nextVal;
+  }
+
+  async function loadProjectScopeOptions() {
+    try {
+      const data = await apiReq("/api/projects");
+      wState.allProjects = Array.isArray(data.projects) ? data.projects : (Array.isArray(data) ? data : []);
+      renderProjectScopeSelect();
+    } catch (e) {
+      console.error("loadProjectScopeOptions error:", e);
+    }
+  }
+
   async function loadProjectManuscripts(projectId) {
     if (!projectId) return;
     if (wState.projectId !== projectId) {
@@ -1356,6 +1430,7 @@
     }
     wState.projectId = projectId;
     loadSystemFontsOnce();
+    loadProjectScopeOptions();
     try {
       const data = await apiReq(`/api/manuscripts?project_id=${encodeURIComponent(projectId)}`);
       wState.manuscripts = data.manuscripts || [];
@@ -1402,13 +1477,14 @@
   }
 
   async function loadMaterials() {
-    if (!wState.projectId) return;
+    const targetPid = getEffectiveRepoProjectId();
+    if (!targetPid) return;
     const style = (wState.currentMs && wState.currentMs.citation_style) || "lishi";
     const curMid = (wState.currentMs && wState.currentMs.id) || "";
     const q = wState.repoQuery || "";
     try {
       const data = await apiReq(
-        `/api/projects/${encodeURIComponent(wState.projectId)}/materials?q=${encodeURIComponent(q)}&style=${encodeURIComponent(style)}&manuscript_id=${encodeURIComponent(curMid)}`
+        `/api/projects/${encodeURIComponent(targetPid)}/materials?q=${encodeURIComponent(q)}&style=${encodeURIComponent(style)}&manuscript_id=${encodeURIComponent(curMid)}`
       );
       wState.materials = {
         annotations: data.annotations || [],
@@ -1423,7 +1499,7 @@
   }
 
   async function loadPhrases() {
-    const pid = wState.projectId || "";
+    const pid = getEffectiveRepoProjectId();
     const cat = wState.phraseCategory || "";
     const q = wState.repoQuery || "";
     try {
@@ -3184,6 +3260,14 @@
         );
         renderMaterials();
       });
+    });
+
+    $("writerRepoProjectScope")?.addEventListener("change", (e) => {
+      wState.repoProjectScope = e.target.value || "__CURRENT__";
+      wState.expandedRepoGroups.clear();
+      wState.repoGroupsInitialized = false;
+      loadMaterials();
+      loadPhrases();
     });
 
     let repoSearchTimer = null;

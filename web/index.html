@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>史师傅厨房 · AI 史料研读工作台</title>
   <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
-  <link rel="stylesheet" href="/styles.css?v=4.0.0" />
-  <link rel="stylesheet" href="/writer.css?v=4.0.0" />
+  <link rel="stylesheet" href="/styles.css?v=4.0.1" />
+  <link rel="stylesheet" href="/writer.css?v=4.0.1" />
   <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
 </head>
 <body>
@@ -723,6 +723,13 @@
           <aside class="writer-repo-pane" id="writerRepoPane">
             <div class="writer-pane-head">
               <span>史料仓库</span>
+            </div>
+            <div class="writer-repo-scope-row">
+              <label class="writer-repo-scope-label" for="writerRepoProjectScope">史料范围</label>
+              <select id="writerRepoProjectScope" class="writer-repo-scope-select" title="切换史料仓库的来源项目（默认当前项目，可跨项目引用）">
+                <option value="__CURRENT__">当前项目</option>
+                <option value="__ALL__">全部项目（跨项目）</option>
+              </select>
             </div>
             <div class="writer-repo-search">
               <input type="search" id="writerRepoSearchInput" placeholder="检索标注、笔记、原文或书目…" />
@@ -1807,7 +1814,7 @@
       </div>
       <div class="about-meta-card">
         <div class="about-meta-row" id="aboutDeveloperText">Developed by Devin Shi, with assistance of AI</div>
-        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-27</div>
+        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-28</div>
         <div class="about-actions-row">
           <button type="button" class="btn btn-soft btn-xs" id="btnAboutOpenDataDir">打开数据目录</button>
           <button type="button" class="btn btn-primary btn-xs" id="btnAboutImportUpdateZip">导入升级包 (.zip) 一键升级</button>
@@ -1867,8 +1874,8 @@
     </button>
   </div>
 
-  <script src="/writer.js?v=4.0.0"></script>
-  <script src="/app.js?v=4.0.0"></script>
+  <script src="/writer.js?v=4.0.1"></script>
+  <script src="/app.js?v=4.0.1"></script>
 
   <!-- Unified Theme-Aware Dialog Modal (replaces native browser alert/confirm/prompt) -->
   <div class="dl-dialog-backdrop hidden" id="doculabDialogModal" role="dialog" aria-modal="true">
