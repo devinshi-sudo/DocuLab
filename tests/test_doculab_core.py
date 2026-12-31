@@ -1709,5 +1709,499 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         self.assertIsNotNone(m_grp)
         self.assertIn("flex-shrink: 0", m_grp.group(1))
 
+    def test_26_v41_foundation_offline_logging_backups_sha256_and_rollback(self) -> None:
+        """v4.1-alpha.1: Modular routes, strict offline guard, rotating redacted logs, cold backups, SHA256 & ES module."""
+        from core import llm_client, logging_utils, storage, updater
+
+        # 1. Static serving of new v4.1 foundation assets (tokens.css + ES module)
+        st_css, hdr_css, body_css = self._request("GET", "/tokens.css")
+        self.assertEqual(st_css, 200)
+        self.assertIn("text/css", (hdr_css.get("Content-Type") or hdr_css.get("content-type") or ""))
+        self.assertIn("--dl-status-safe", body_css.decode("utf-8"))
+
+        st_js, hdr_js, body_js = self._request("GET", "/modules/v41_foundation.js")
+        self.assertEqual(st_js, 200)
+        self.assertIn("javascript", (hdr_js.get("Content-Type") or hdr_js.get("content-type") or ""))
+        self.assertIn("toggleOfflineMode", body_js.decode("utf-8"))
+
+        # 2. Strict offline mode toggle + hard network block on external URLs (loopback allowed)
+        st_on, _, raw_on = self._request(
+            "POST",
+            "/api/system/offline-mode",
+            body={"enabled": True},
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(st_on, 200)
+        self.assertTrue(raw_on["strict_offline_mode"])
+
+        # External commercial endpoint must be blocked
+        with self.assertRaises(RuntimeError) as ctx:
+            llm_client._enforce_offline_policy("https://api.openai.com/v1/chat/completions")
+        self.assertIn("严格本地离线模式", str(ctx.exception))
+
+        # Localhost Ollama/LM Studio must remain allowed
+        llm_client._enforce_offline_policy("http://127.0.0.1:11434/api/chat")
+        llm_client._enforce_offline_policy("http://localhost:1234/v1/chat/completions")
+
+        # Turn offline mode back off cleanly
+        st_off, _, raw_off = self._request(
+            "POST",
+            "/api/system/offline-mode",
+            body={"enabled": False},
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(st_off, 200)
+        self.assertFalse(raw_off["strict_offline_mode"])
+
+        # 3. Rotating logger + sensitive redaction + diagnostic download endpoint
+        log_path = logging_utils.setup_rotating_logging(storage.DATA_DIR, redirect_stdio=False)
+        logging_utils.get_logger("test").info("Testing redaction sk-1234567890abcdef123456 and Bearer secret_token_xyz999")
+        self.assertTrue(log_path.exists())
+        st_diag, _, raw_diag = self._request("GET", "/api/system/diagnostic-log")
+        self.assertEqual(st_diag, 200)
+        diag_text = raw_diag.decode("utf-8") if isinstance(raw_diag, (bytes, bytearray)) else str(raw_diag)
+        self.assertIn("DocuLab", diag_text)
+        self.assertNotIn("sk-1234567890abcdef123456", diag_text)
+        self.assertNotIn("secret_token_xyz999", diag_text)
+        self.assertIn("***REDACTED***", diag_text)
+
+        # 4. Daily & manual SQLite cold backups
+        daily = storage.ensure_daily_cold_backup(keep_days=7)
+        self.assertIsNotNone(daily)
+        st_bk, _, raw_bk = self._request(
+            "POST",
+            "/api/system/backups",
+            body={"label": "test_snap"},
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(st_bk, 200)
+        bk_data = raw_bk
+        self.assertTrue(bk_data["ok"])
+        self.assertGreaterEqual(len(bk_data["db_snapshots"]), 1)
+
+        # 5. Hot-update SHA256 mismatch rejection & code backup creation
+        with self.assertRaises(ValueError) as sha_ctx:
+            updater.prepare_and_launch_zip_update(b"x" * 2048, "4.1.0-alpha.1", self.port, expected_sha256="0" * 64)
+        self.assertIn("SHA256", str(sha_ctx.exception))
+
+        code_bk = updater.backup_current_code("4.1.0-alpha.1")
+        self.assertIsNotNone(code_bk)
+        self.assertTrue(code_bk.exists())
+
+
+    def test_27_v41_alpha2_revisions_diff_restore_and_clean_repo_ui(self) -> None:
+        """v4.1-alpha.2: Draft version snapshots, red/green Diff, safe restore, image tools & airy repo UI."""
+        import os as _os
+        import re as _re
+
+        # 1. Static serving of new ES modules (image_tools.js & version_diff.js)
+        for mod_path, needle in [
+            ("/modules/image_tools.js", "btnInvertImage"),
+            ("/modules/version_diff.js", "v41VersionModal"),
+        ]:
+            st_m, hdr_m, body_m = self._request("GET", mod_path)
+            self.assertEqual(st_m, 200, f"{mod_path} should serve 200")
+            self.assertIn("javascript", (hdr_m.get("Content-Type") or hdr_m.get("content-type") or ""))
+            self.assertIn(needle, body_m.decode("utf-8"))
+
+        # 2. Create project & manuscript, edit section -> auto snapshot
+        proj = self.storage.create_project({"name": "Alpha2 Revisions Proj"})
+        st_m, _, m_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "近代史料版本追踪测试",
+            "citation_style": "lishi",
+        })
+        self.assertEqual(st_m, 200)
+        ms = m_res["manuscript"]
+        sec_id = ms["sections"][0]["id"]
+
+        st_u1, _, _ = self._request("PUT", f"/api/sections/{sec_id}", {
+            "content_html": "<p>第一版正文：明清江南市镇在十六世纪以后迅速发展。</p>",
+            "footnotes": {},
+        })
+        self.assertEqual(st_u1, 200)
+
+        # Create manual milestone snapshot
+        st_ms, _, rev_ms = self._request("POST", f"/api/manuscripts/{ms['id']}/revisions", {
+            "section_id": sec_id,
+            "label": "初稿定稿",
+            "is_milestone": True,
+        })
+        self.assertEqual(st_ms, 200)
+        self.assertTrue(rev_ms.get("ok"))
+        milestone_rev = rev_ms["revision"]
+        self.assertEqual(milestone_rev["label"], "初稿定稿")
+        self.assertTrue(milestone_rev["is_milestone"])
+
+        # Edit section again so current differs from milestone
+        st_u2, _, _ = self._request("PUT", f"/api/sections/{sec_id}", {
+            "content_html": "<p>第二版正文：明清江南市镇在十六世纪以后迅速发展，并形成了跨区域丝绸贸易网络。</p>",
+            "footnotes": {},
+        })
+        self.assertEqual(st_u2, 200)
+
+        # List revisions for this section
+        st_list, _, list_res = self._request(
+            "GET", f"/api/manuscripts/{ms['id']}/revisions?section_id={sec_id}"
+        )
+        self.assertEqual(st_list, 200)
+        revs = list_res["revisions"]
+        self.assertGreaterEqual(len(revs), 1)
+        self.assertTrue(any(r["id"] == milestone_rev["id"] for r in revs))
+
+        # Red/Green diff against current
+        st_diff, _, diff_res = self._request("GET", f"/api/revisions/{milestone_rev['id']}/diff")
+        self.assertEqual(st_diff, 200)
+        self.assertTrue(diff_res.get("ok"))
+        blocks = diff_res.get("blocks") or []
+        self.assertTrue(any(b.get("type") == "insert" for b in blocks))
+        self.assertTrue(any(b.get("type") == "delete" for b in blocks))
+        self.assertGreater(diff_res["summary"]["added_paragraphs"], 0)
+        self.assertGreater(diff_res["summary"]["word_delta"], 0)
+
+        # Restore milestone -> restores old HTML and saves a pre-rollback safety snapshot
+        st_rst, _, rst_res = self._request("POST", f"/api/revisions/{milestone_rev['id']}/restore", {})
+        self.assertEqual(st_rst, 200)
+        self.assertTrue(rst_res.get("ok"))
+        self.assertIn("第一版正文", rst_res["section"]["content_html"])
+        self.assertNotIn("丝绸贸易网络", rst_res["section"]["content_html"])
+
+        # Confirm pre-rollback safety backup exists in revision list
+        st_list2, _, list_res2 = self._request(
+            "GET", f"/api/manuscripts/{ms['id']}/revisions?section_id={sec_id}"
+        )
+        self.assertEqual(st_list2, 200)
+        self.assertTrue(
+            any("回滚前" in (r.get("label") or "") for r in list_res2["revisions"]),
+            "Restore must auto-create a pre-rollback safety backup snapshot",
+        )
+
+        # 3. Airy 史料仓库 CSS & HTML regression guards (including flex-shrink: 0 intact)
+        css_path = _os.path.join(_os.path.dirname(_os.path.dirname(__file__)), "web", "writer.css")
+        with open(css_path, "r", encoding="utf-8") as cf:
+            css_text = cf.read()
+        self.assertIn("-webkit-line-clamp: 3", css_text)
+        self.assertIn(".writer-mat-item.is-annotation", css_text)
+        self.assertIn(".writer-mat-item.is-note", css_text)
+        self.assertIn(".writer-mat-item.is-expanded .writer-mat-quote", css_text)
+        for cls in (".writer-mat-group", ".writer-mat-item", ".writer-mat-card"):
+            m_cls = _re.search(rf"{_re.escape(cls)}\s*\{{([^}}]*)\}}", css_text)
+            self.assertIsNotNone(m_cls, f"Missing CSS block for {cls}")
+            self.assertIn("flex-shrink: 0", m_cls.group(1), f"{cls} must preserve flex-shrink: 0")
+
+
+    def test_28_v41_alpha3_checklist_offline_ocr_crypto_json_tasks_and_validators(self) -> None:
+        """v4.1-alpha.3: Citation checklist with author notes, encrypted backup, JSON export, cold restore, offline OCR probe, cancellable tasks & validators."""
+        import base64 as _b64
+        import io as _io
+        import time as _time
+        import zipfile as _zf
+        from core import backup_crypto, task_queue
+
+        # 1. Static serving of new ES modules
+        for mod_path, needle in [
+            ("/modules/citation_checklist.js", "v41ChecklistModal"),
+            ("/modules/task_and_focus.js", "v41TaskDock"),
+        ]:
+            st_m, hdr_m, body_m = self._request("GET", mod_path)
+            self.assertEqual(st_m, 200)
+            self.assertIn("javascript", (hdr_m.get("Content-Type") or hdr_m.get("content-type") or ""))
+            self.assertIn(needle, body_m.decode("utf-8"))
+
+        # 2. Pure Citation Checklist (library + author custom footnote + editable author check note + MD/HTML export)
+        proj = self.storage.create_project({"name": "Alpha3 Audit Proj"})
+        doc = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "近代海关贸易报告",
+            "bib": {"category": "book", "title": "近代海关贸易报告", "authors": "陈诗启"},
+            "segments": [{"id": "s1", "pdf_page": 12, "original": "1875年上海港丝绸出口显著增长。", "translation": "1875年上海港丝绸出口显著增长。"}],
+        })
+        st_m, _, m_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "引文核对表实测论文",
+            "citation_style": "lishi",
+        })
+        self.assertEqual(st_m, 200)
+        ms = m_res["manuscript"]
+        sec_id = ms["sections"][0]["id"]
+        st_u, _, _ = self._request("PUT", f"/api/sections/{sec_id}", {
+            "content_html": (
+                '<p>“1875年上海港丝绸出口显著增长。”<span class="fn-ref" data-fn-id="fn_lib">[1]</span>'
+                '另据地方口述材料记载。<span class="fn-ref" data-fn-id="fn_custom">[2]</span></p>'
+            ),
+            "footnotes": {
+                "fn_lib": {"id": "fn_lib", "doc_id": doc["id"], "page_number": "12", "segment_id": "s1"},
+                "fn_custom": {"id": "fn_custom", "custom_text": "作者自填注释：2025年8月访谈苏州丝绸厂退休工人记录。"},
+            },
+        })
+        self.assertEqual(st_u, 200)
+
+        st_ck, _, ck_data = self._request("GET", f"/api/manuscripts/{ms['id']}/citation-checklist")
+        self.assertEqual(st_ck, 200)
+        self.assertEqual(ck_data["summary"]["total"], 2)
+        self.assertEqual(ck_data["summary"]["custom_notes"], 1)
+        by_id = {it["fn_id"]: it for it in ck_data["items"]}
+        self.assertEqual(by_id["fn_lib"]["source_kind"], "library")
+        self.assertEqual(by_id["fn_custom"]["source_kind"], "author_custom")
+        self.assertIn("作者自填注释", by_id["fn_custom"]["formatted_footnote"])
+
+        # Save author verification check + custom verification note
+        st_sv, _, sv_res = self._request("POST", f"/api/manuscripts/{ms['id']}/citation-checklist", {
+            "fn_id": "fn_custom",
+            "checked": True,
+            "author_note": "已复核原始录音稿，时间无误",
+        })
+        self.assertEqual(st_sv, 200)
+        self.assertTrue(sv_res["ok"])
+
+        # Export Markdown & HTML checklists
+        st_md, _, raw_md = self._request("GET", f"/api/manuscripts/{ms['id']}/citation-checklist/export?format=md")
+        self.assertEqual(st_md, 200)
+        md_txt = raw_md.decode("utf-8") if isinstance(raw_md, (bytes, bytearray)) else str(raw_md)
+        self.assertIn("作者自填注释", md_txt)
+        self.assertIn("已复核原始录音稿，时间无误", md_txt)
+        self.assertIn("[x]", md_txt)
+
+        st_ht, _, raw_ht = self._request("GET", f"/api/manuscripts/{ms['id']}/citation-checklist/export?format=html")
+        self.assertEqual(st_ht, 200)
+        ht_txt = raw_ht.decode("utf-8") if isinstance(raw_ht, (bytes, bytearray)) else str(raw_ht)
+        self.assertIn("<table>", ht_txt)
+        self.assertIn("已复核原始录音稿，时间无误", ht_txt)
+
+        # 3. Encrypted backup (.dlbak) roundtrip + wrong-password rejection
+        st_enc, _, enc_bytes = self._request("POST", "/api/system/backup-encrypted", {
+            "password": "MySecret2026!",
+            "include_uploads": False,
+        })
+        self.assertEqual(st_enc, 200)
+        self.assertTrue(enc_bytes.startswith(b"DLBK1"))
+        with self.assertRaises(ValueError):
+            backup_crypto.decrypt_backup_bytes(enc_bytes, "WrongPass")
+        plain_zip = backup_crypto.decrypt_backup_bytes(enc_bytes, "MySecret2026!")
+        with _zf.ZipFile(_io.BytesIO(plain_zip), "r") as zf:
+            self.assertIsNone(zf.testzip())
+
+        # 4. Structured JSON export (no API keys)
+        st_js, _, json_exp = self._request("GET", "/api/system/export-json")
+        self.assertEqual(st_js, 200)
+        self.assertEqual(json_exp["schema"], "doculab.export.v1")
+        self.assertGreaterEqual(len(json_exp["projects"]), 1)
+
+        # 5. Cold backup one-click restore + traversal block
+        st_bk, _, bk_res = self._request("POST", "/api/system/backups", {"label": "alpha3_restore_test"})
+        self.assertEqual(st_bk, 200)
+        snap_name = bk_res["snapshot"]
+        st_bad_r, _, _ = self._request("POST", "/api/system/backups/restore", {"snapshot": "../doculab.db"})
+        self.assertEqual(st_bad_r, 400)
+        st_ok_r, _, ok_r = self._request("POST", "/api/system/backups/restore", {"snapshot": snap_name})
+        self.assertEqual(st_ok_r, 200)
+        self.assertTrue(ok_r["ok"])
+        self.assertEqual(ok_r["restored"], snap_name)
+
+        # 6. Offline status includes offline_ocr engine probe
+        st_off, _, off_res = self._request("GET", "/api/system/offline-status?probe=0")
+        self.assertEqual(st_off, 200)
+        self.assertIn("offline_ocr", off_res["local_runtimes"])
+        self.assertIn("engines", off_res["local_runtimes"]["offline_ocr"])
+
+        # 7. Cancellable background task queue
+        def _slow_worker(tid, report, is_cancelled):
+            for i in range(20):
+                if is_cancelled():
+                    return {"stopped_at": i}
+                report(i, 20, f"step {i}")
+                _time.sleep(0.03)
+            return {"done": True}
+
+        t_obj = task_queue.submit_task("测试可取消任务", "test", _slow_worker, total=20)
+        st_tl, _, tl_res = self._request("GET", "/api/tasks")
+        self.assertEqual(st_tl, 200)
+        self.assertTrue(any(t["id"] == t_obj["id"] for t in tl_res["tasks"]))
+        st_tc, _, tc_res = self._request("POST", f"/api/tasks/{t_obj['id']}/cancel", {})
+        self.assertEqual(st_tc, 200)
+        self.assertTrue(tc_res["ok"])
+
+        # 8. Input boundary validation guard on document update
+        st_val, _, val_res = self._request("PUT", f"/api/documents/{doc['id']}", {"title": "A" * 600})
+        self.assertEqual(st_val, 400)
+        self.assertIn("上限", val_res.get("error", ""))
+
+
+    def test_29_v41_alpha31_decouple_manuscripts_from_projects(self) -> None:
+        """v4.1-alpha.3.1: Manuscripts are global/decoupled from projects; deleting a project preserves manuscripts."""
+        p1 = self.storage.create_project({"name": "书库A：海洋史"})
+        p2 = self.storage.create_project({"name": "书库B：外交档案"})
+
+        # 1. Create a manuscript in p1 and a standalone manuscript with no project_id
+        st1, _, m1_res = self._request("POST", "/api/manuscripts", {"project_id": p1["id"], "title": "论文一：跨洋合作"})
+        self.assertEqual(st1, 200)
+        m1 = m1_res["manuscript"]
+
+        st2, _, m2_res = self._request("POST", "/api/manuscripts", {"title": "论文二：无绑定跨库写作"})
+        self.assertEqual(st2, 200)
+        m2 = m2_res["manuscript"]
+        self.assertEqual(m2["project_id"], "")
+
+        # 2. Global list (no project_id or __ALL__) returns both regardless of active project p2
+        st_all, _, all_res = self._request("GET", "/api/manuscripts")
+        self.assertEqual(st_all, 200)
+        ids = {m["id"] for m in all_res["manuscripts"]}
+        self.assertIn(m1["id"], ids)
+        self.assertIn(m2["id"], ids)
+
+        # 3. Deleting project p1 MUST NOT delete or strand m1; its project_id is cleared cleanly
+        st_del, _, del_res = self._request("DELETE", f"/api/projects/{p1['id']}")
+        self.assertEqual(st_del, 200)
+        self.assertTrue(del_res.get("ok"))
+
+        st_get, _, m1_after = self._request("GET", f"/api/manuscripts/{m1['id']}")
+        self.assertEqual(st_get, 200)
+        self.assertEqual(m1_after["manuscript"]["id"], m1["id"])
+        self.assertEqual(m1_after["manuscript"]["project_id"], "")
+        void_p2 = p2["id"]
+        self.assertTrue(bool(void_p2))
+
+
+    def test_30_v41_beta3_external_bib_importers(self) -> None:
+        """v4.1-beta.3: External bibliography importers (Zotero RO/EndNote/RIS/BibTeX + XXE guard & dedup)."""
+        import os
+        import sqlite3
+        import tempfile
+        import urllib.parse
+
+        # 1. Static JS module served cleanly
+        st_m, _, raw_m = self._request("GET", "/modules/bib_import.js")
+        self.assertEqual(st_m, 200)
+        self.assertGreater(len(raw_m), 100)
+
+        proj = self.storage.create_project({"name": "Phase2 外部书目导入测试库"})
+        pid = proj["id"]
+
+        # 2. XXE security rejection on EndNote XML
+        xxe_xml = '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><xml><records><record><titles><title>&xxe;</title></titles></record></records></xml>'
+        st_xxe, _, res_xxe = self._request("POST", "/api/import/bib/preview", {"text": xxe_xml, "filename": "evil.xml"})
+        self.assertEqual(st_xxe, 400)
+        self.assertIn("ENTITY", res_xxe.get("error", ""))
+
+        # 3. Valid EndNote XML, RIS, .enw, BibTeX preview & deduplicated import
+        en_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<xml><records><record>
+  <ref-type name="Book">6</ref-type>
+  <contributors><authors><author>蒋廷黻</author></authors></contributors>
+  <titles><title>中国近代史</title></titles>
+  <dates><year>1938</year></dates>
+  <publisher>商务印书馆</publisher>
+  <pub-location>长沙</pub-location>
+</record></records></xml>"""
+        st_xp, _, xp = self._request("POST", "/api/import/bib/preview", {"text": en_xml, "filename": "test.xml"})
+        self.assertEqual(st_xp, 200)
+        self.assertEqual(xp["format"], "endnote_xml")
+        self.assertEqual(xp["count"], 1)
+
+        st_xi, _, xi = self._request("POST", "/api/import/bib/import", {"project_id": pid, "text": en_xml, "filename": "test.xml", "folder_name": "近代通史"})
+        self.assertEqual(st_xi, 200)
+        self.assertEqual(xi["imported"], 1)
+        self.assertEqual(xi["skipped_duplicates"], 0)
+
+        # Re-importing same record must deduplicate
+        st_xi2, _, xi2 = self._request("POST", "/api/import/bib/import", {"project_id": pid, "text": en_xml, "filename": "test.xml"})
+        self.assertEqual(st_xi2, 200)
+        self.assertEqual(xi2["imported"], 0)
+        self.assertEqual(xi2["skipped_duplicates"], 1)
+
+        ris_txt = "TY  - JOUR\nTI  - Maritime Customs and Late Qing Finance\nAU  - Chen, Li\nJO  - Modern Asian Studies\nPY  - 2021\nDO  - 10.1017/S0026749X2100001\nER  - \n"
+        st_ri, _, ri = self._request("POST", "/api/import/bib/import", {"project_id": pid, "text": ris_txt, "filename": "cnki.ris"})
+        self.assertEqual(st_ri, 200)
+        self.assertEqual(ri["format"], "ris")
+        self.assertEqual(ri["imported"], 1)
+
+        enw_txt = "%0 Book\n%T 甲午战争史\n%A 戚其章\n%D 1990\n%I 人民出版社\n%C 北京\n"
+        st_ei, _, ei = self._request("POST", "/api/import/bib/import", {"project_id": pid, "text": enw_txt, "filename": "jiawu.enw"})
+        self.assertEqual(st_ei, 200)
+        self.assertEqual(ei["format"], "enw")
+        self.assertEqual(ei["imported"], 1)
+
+        bib_txt = "@article{wang2020,\n  author = {Wang, Wei},\n  title = {Qing Treaty Ports},\n  journal = {Journal of Economic History},\n  year = {2020},\n  pages = {101-130}\n}"
+        st_bi, _, bi = self._request("POST", "/api/import/bib/import", {"project_id": pid, "text": bib_txt, "filename": "refs.bib"})
+        self.assertEqual(st_bi, 200)
+        self.assertEqual(bi["format"], "bibtex")
+        self.assertEqual(bi["imported"], 1)
+
+        # 4. Zotero local SQLite read-only reader (verify source DB bytes untouched!)
+        with tempfile.TemporaryDirectory() as zdir:
+            zdb = os.path.join(zdir, "zotero.sqlite")
+            pdf_dir = os.path.join(zdir, "storage", "ABCD1234")
+            os.makedirs(pdf_dir, exist_ok=True)
+            pdf_file = os.path.join(pdf_dir, "treaty_1895.pdf")
+            with open(pdf_file, "wb") as pf:
+                pf.write(b"%PDF-1.4\n%mock")
+
+            conn = sqlite3.connect(zdb)
+            conn.executescript("""
+                CREATE TABLE itemTypes (itemTypeID INTEGER PRIMARY KEY, typeName TEXT);
+                CREATE TABLE items (itemID INTEGER PRIMARY KEY, itemTypeID INTEGER, key TEXT, dateModified TEXT);
+                CREATE TABLE deletedItems (itemID INTEGER PRIMARY KEY);
+                CREATE TABLE fields (fieldID INTEGER PRIMARY KEY, fieldName TEXT);
+                CREATE TABLE itemDataValues (valueID INTEGER PRIMARY KEY, value TEXT);
+                CREATE TABLE itemData (itemID INTEGER, fieldID INTEGER, valueID INTEGER);
+                CREATE TABLE creators (creatorID INTEGER PRIMARY KEY, firstName TEXT, lastName TEXT);
+                CREATE TABLE itemCreators (itemID INTEGER, creatorID INTEGER, orderIndex INTEGER);
+                CREATE TABLE collections (collectionID INTEGER PRIMARY KEY, collectionName TEXT, parentCollectionID INTEGER);
+                CREATE TABLE collectionItems (collectionID INTEGER, itemID INTEGER);
+                CREATE TABLE itemAttachments (itemID INTEGER PRIMARY KEY, parentItemID INTEGER, path TEXT, contentType TEXT);
+                CREATE TABLE tags (tagID INTEGER PRIMARY KEY, name TEXT);
+                CREATE TABLE itemTags (itemID INTEGER, tagID INTEGER);
+
+                INSERT INTO itemTypes VALUES (1, 'book'), (14, 'attachment');
+                INSERT INTO items VALUES (10, 1, 'ITEMKEY1', '2026-01-01 00:00:00'), (11, 14, 'ABCD1234', '2026-01-01 00:00:00');
+                INSERT INTO fields VALUES (1, 'title'), (2, 'date'), (3, 'publisher');
+                INSERT INTO itemDataValues VALUES (1, '马关条约档案汇编'), (2, '1895'), (3, '中华书局');
+                INSERT INTO itemData VALUES (10, 1, 1), (10, 2, 2), (10, 3, 3);
+                INSERT INTO creators VALUES (1, '', '故宫博物院');
+                INSERT INTO itemCreators VALUES (10, 1, 0);
+                INSERT INTO collections VALUES (5, '甲午外交档案', NULL);
+                INSERT INTO collectionItems VALUES (5, 10);
+                INSERT INTO itemAttachments VALUES (11, 10, 'storage:treaty_1895.pdf', 'application/pdf');
+                INSERT INTO tags VALUES (1, '外交史');
+                INSERT INTO itemTags VALUES (10, 1);
+            """)
+            conn.commit()
+            conn.close()
+            from pathlib import Path as _P
+            from core import storage as _st
+            before_bytes = _P(zdb).read_bytes()
+
+            st_zp, _, zp = self._request("GET", f"/api/import/zotero/probe?db_path={urllib.parse.quote(zdb)}")
+            self.assertEqual(st_zp, 200)
+            self.assertTrue(zp["found"])
+            self.assertEqual(zp["total_items"], 1)
+            self.assertEqual(zp["collections"][0]["name"], "甲午外交档案")
+
+            st_zbad, _, _ = self._request("POST", "/api/import/zotero/preview", {"db_path": zdb, "collection_id": "not_an_int"})
+            self.assertEqual(st_zbad, 400)
+
+            st_zprev, _, zprev = self._request("POST", "/api/import/zotero/preview", {"db_path": zdb, "collection_id": 5})
+            self.assertEqual(st_zprev, 200)
+            self.assertEqual(zprev["count"], 1)
+            self.assertEqual(zprev["items"][0]["title"], "马关条约档案汇编")
+            self.assertTrue(zprev["items"][0]["pdf_path"].endswith("treaty_1895.pdf"))
+
+            before_pdf = _P(pdf_file).read_bytes()
+            st_zimp, _, zimp = self._request(
+                "POST",
+                "/api/import/zotero/import",
+                {"project_id": pid, "db_path": zdb, "collection_id": 5, "folder_name": "Zotero导入", "import_pdfs": True},
+            )
+            self.assertEqual(st_zimp, 200)
+            self.assertEqual(zimp["imported"], 1)
+            self.assertEqual(zimp["pdfs_imported"], 1)
+            self.assertEqual(before_bytes, _P(zdb).read_bytes())
+            self.assertEqual(before_pdf, _P(pdf_file).read_bytes())
+            imported_doc = _st.get_document(zimp["created_ids"][0])
+            self.assertEqual(imported_doc["mime_type"], "application/pdf")
+            self.assertEqual(imported_doc["doc_type"], "pdf")
+            self.assertEqual(imported_doc["custom_folder"], "Zotero导入")
+            self.assertTrue((_st.UPLOADS_DIR / imported_doc["file_relpath"]).is_file())
+
 if __name__ == "__main__":
     unittest.main()

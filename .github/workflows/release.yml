@@ -7,9 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v4.0.1)'
+        description: 'Release tag (e.g. v4.1.0)'
         required: true
-        default: 'v4.0.1'
+        default: 'v4.1.0'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -26,7 +30,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Run unittest regression suite
-        run: python3 -m unittest discover -s tests -v
+        run: python3 -W error::SyntaxWarning -m unittest discover -s tests -v
 
   build-macos-arm64:
     needs: [test-before-release]
@@ -90,7 +94,7 @@ jobs:
         shell: pwsh
         run: |
           $srv = Get-Content -Raw -Encoding UTF8 core/server.py
-          $ver = if ($srv -match 'APP_VERSION\s*=\s*["'']([^"'']+)["'']') { $Matches[1] } else { '4.0.1' }
+          $ver = if ($srv -match 'APP_VERSION\s*=\s*["'']([^"'']+)["'']') { $Matches[1] } else { '4.1.0' }
           iscc "/DMyAppVersion=$ver" build/installer_windows.iss
       - name: Upload Setup.exe artifact
         uses: actions/upload-artifact@v6
@@ -114,7 +118,7 @@ jobs:
           root = Path(".")
           srv = (root / "core/server.py").read_text(encoding="utf-8")
           m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', srv)
-          ver = m.group(1) if m else "4.0.1"
+          ver = m.group(1) if m else "4.1.0"
           out_dir = root / "dist"
           out_dir.mkdir(exist_ok=True)
           out_zip = out_dir / f"DocuLab-v{ver}-Portable-Mac-Win.zip"
@@ -146,6 +150,11 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: List release assets
         run: ls -lh release-assets
       - name: Create or update GitHub Release

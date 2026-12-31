@@ -184,7 +184,7 @@ def init_manuscript_tables(conn: Optional[sqlite3.Connection] = None) -> None:
             """
             CREATE TABLE IF NOT EXISTS manuscripts (
                 id TEXT PRIMARY KEY,
-                project_id TEXT NOT NULL,
+                project_id TEXT NOT NULL DEFAULT '',
                 title TEXT NOT NULL,
                 subtitle TEXT NOT NULL DEFAULT '',
                 author TEXT NOT NULL DEFAULT '',
@@ -195,8 +195,7 @@ def init_manuscript_tables(conn: Optional[sqlite3.Connection] = None) -> None:
                 footnotes_json TEXT NOT NULL DEFAULT '{}',
                 typography_json TEXT NOT NULL DEFAULT '{}',
                 created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+                updated_at REAL NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS manuscript_sections (
@@ -235,6 +234,49 @@ def init_manuscript_tables(conn: Optional[sqlite3.Connection] = None) -> None:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(manuscripts)").fetchall()}
         if "typography_json" not in cols:
             conn.execute("ALTER TABLE manuscripts ADD COLUMN typography_json TEXT NOT NULL DEFAULT '{}'")
+        # Lossless v4.1 migration: decouple manuscripts from projects (remove ON DELETE CASCADE FK)
+        row_ddl = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='manuscripts'"
+        ).fetchone()
+        if row_ddl and row_ddl["sql"] and "FOREIGN KEY" in row_ddl["sql"].upper():
+            conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                conn.executescript(
+                    """
+                    CREATE TABLE manuscripts_v41_tmp (
+                        id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        subtitle TEXT NOT NULL DEFAULT '',
+                        author TEXT NOT NULL DEFAULT '',
+                        abstract TEXT NOT NULL DEFAULT '',
+                        keywords TEXT NOT NULL DEFAULT '',
+                        citation_style TEXT NOT NULL DEFAULT 'lishi',
+                        docx_preset TEXT NOT NULL DEFAULT 'lishi_journal',
+                        footnotes_json TEXT NOT NULL DEFAULT '{}',
+                        typography_json TEXT NOT NULL DEFAULT '{}',
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL
+                    );
+                    INSERT INTO manuscripts_v41_tmp (
+                        id, project_id, title, subtitle, author, abstract, keywords,
+                        citation_style, docx_preset, footnotes_json, typography_json,
+                        created_at, updated_at
+                    )
+                    SELECT
+                        id, COALESCE(project_id, ''), title, COALESCE(subtitle, ''), COALESCE(author, ''),
+                        COALESCE(abstract, ''), COALESCE(keywords, ''), COALESCE(citation_style, 'lishi'),
+                        COALESCE(docx_preset, 'lishi_journal'), COALESCE(footnotes_json, '{}'),
+                        COALESCE(typography_json, '{}'), created_at, updated_at
+                    FROM manuscripts;
+                    DROP TABLE manuscripts;
+                    ALTER TABLE manuscripts_v41_tmp RENAME TO manuscripts;
+                    CREATE INDEX IF NOT EXISTS idx_manuscripts_project
+                        ON manuscripts(project_id, updated_at DESC);
+                    """
+                )
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON")
         conn.commit()
     finally:
         if own_conn:
@@ -513,23 +555,41 @@ def resolve_manuscript_citations(manuscript: Dict[str, Any]) -> Dict[str, Any]:
     return manuscript
 
 
-def list_manuscripts(project_id: str) -> List[Dict[str, Any]]:
+def list_manuscripts(project_id: str = "") -> List[Dict[str, Any]]:
     init_manuscript_tables()
     conn = storage.get_conn()
     try:
-        rows = conn.execute(
-            """
-            SELECT m.*,
-                   COUNT(s.id) AS section_count,
-                   COALESCE(SUM(s.word_count), 0) AS total_words
-            FROM manuscripts m
-            LEFT JOIN manuscript_sections s ON s.manuscript_id = m.id
-            WHERE m.project_id = ?
-            GROUP BY m.id
-            ORDER BY m.updated_at DESC
-            """,
-            (project_id,),
-        ).fetchall()
+        pid = (project_id or "").strip()
+        if not pid or pid == "__ALL__":
+            rows = conn.execute(
+                """
+                SELECT m.*,
+                       COALESCE(p.name, '') AS project_name,
+                       COUNT(s.id) AS section_count,
+                       COALESCE(SUM(s.word_count), 0) AS total_words
+                FROM manuscripts m
+                LEFT JOIN projects p ON p.id = m.project_id
+                LEFT JOIN manuscript_sections s ON s.manuscript_id = m.id
+                GROUP BY m.id
+                ORDER BY m.updated_at DESC
+                """
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT m.*,
+                       COALESCE(p.name, '') AS project_name,
+                       COUNT(s.id) AS section_count,
+                       COALESCE(SUM(s.word_count), 0) AS total_words
+                FROM manuscripts m
+                LEFT JOIN projects p ON p.id = m.project_id
+                LEFT JOIN manuscript_sections s ON s.manuscript_id = m.id
+                WHERE m.project_id = ?
+                GROUP BY m.id
+                ORDER BY m.updated_at DESC
+                """,
+                (pid,),
+            ).fetchall()
         out = []
         for r in rows:
             d = dict(r)
@@ -548,8 +608,8 @@ def list_manuscripts(project_id: str) -> List[Dict[str, Any]]:
 
 
 def create_manuscript(
-    project_id: str,
-    title: str,
+    project_id: str = "",
+    title: str = "未命名论文草稿",
     author: str = "",
     citation_style: str = "lishi",
     docx_preset: str = "lishi_journal",
@@ -776,7 +836,22 @@ def update_section(section_id: str, data: Dict[str, Any]) -> Optional[Dict[str, 
             conn.execute("UPDATE manuscripts SET updated_at = ? WHERE id = ?", (now, cur["manuscript_id"]))
         conn.commit()
         updated = conn.execute("SELECT * FROM manuscript_sections WHERE id = ?", (section_id,)).fetchone()
-        return dict(updated) if updated else None
+        result = dict(updated) if updated else None
+        if result and (content_html or "") != (cur.get("content_html") or ""):
+            try:
+                from core.routes import revisions as _rev_mod
+                _rev_mod.create_revision(
+                    manuscript_id=cur["manuscript_id"],
+                    section_id=section_id,
+                    section_title=title,
+                    content_html=content_html or "",
+                    label="自动快照",
+                    is_milestone=False,
+                    min_interval_sec=300,
+                )
+            except Exception:
+                pass
+        return result
     finally:
         conn.close()
 

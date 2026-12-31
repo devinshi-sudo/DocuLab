@@ -9382,9 +9382,14 @@ async function handleZipUpgradeFile(file) {
   if ($("#aboutModal")) $("#aboutModal").classList.add("hidden");
   showLoading("正在校验升级包并自动备份数据库...");
   try {
+    const updHeaders = { "Content-Type": "application/zip" };
+    if (typeof window.getDocuLabExpectedUpdateSha256 === "function") {
+      const sha = window.getDocuLabExpectedUpdateSha256();
+      if (sha) updHeaders["X-DocuLab-SHA256"] = sha;
+    }
     const resp = await fetch("/api/system/update-from-zip", {
       method: "POST",
-      headers: { "Content-Type": "application/zip" },
+      headers: updHeaders,
       body: file,
     });
     const data = await resp.json().catch(() => ({}));

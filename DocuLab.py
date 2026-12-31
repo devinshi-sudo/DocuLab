@@ -15,7 +15,7 @@ import time
 import urllib.request
 import webbrowser
 
-from core import storage
+from core import logging_utils, storage
 from core.server import APP_VERSION, create_server
 
 _SAFARI_FOCUS_SCRIPT = 'on run argv\n    set p1 to item 1 of argv\n    set p2 to item 2 of argv\n    if application "Safari" is running then\n        tell application "Safari"\n            repeat with w in windows\n                repeat with t in tabs of w\n                    set u to URL of t\n                    if u is not missing value and ((u starts with p1) or (u starts with p2)) then\n                        try\n                            set miniaturized of w to false\n                        end try\n                        try\n                            set visible of w to true\n                        end try\n                        set current tab of w to t\n                        set index of w to 1\n                        activate\n                        return "FOUND:Safari"\n                    end if\n                end repeat\n            end repeat\n        end tell\n    end if\n    return "NOT_FOUND"\nend run'
@@ -114,25 +114,20 @@ def _create_server_with_fallback(host: str, preferred: int):
 
 
 def _setup_frozen_logging() -> None:
-    """In PyInstaller windowed/noconsole apps, stdout/stderr may be None; redirect to DATA_DIR/app.log."""
-    if sys.stdout is not None and sys.stderr is not None:
-        return
+    """Configure rotating file logging (2 MB x 3) and redirect stdio in windowed builds."""
+    need_redirect = sys.stdout is None or sys.stderr is None
     try:
-        storage.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        log_fp = open(storage.DATA_DIR / "app.log", "a", encoding="utf-8", buffering=1)
-        if sys.stdout is None:
-            sys.stdout = log_fp
-        if sys.stderr is None:
-            sys.stderr = log_fp
+        logging_utils.setup_rotating_logging(storage.DATA_DIR, redirect_stdio=need_redirect)
     except Exception:
-        try:
-            devnull = open(os.devnull, "w", encoding="utf-8")
-            if sys.stdout is None:
-                sys.stdout = devnull
-            if sys.stderr is None:
-                sys.stderr = devnull
-        except Exception:
-            pass
+        if need_redirect:
+            try:
+                devnull = open(os.devnull, "w", encoding="utf-8")
+                if sys.stdout is None:
+                    sys.stdout = devnull
+                if sys.stderr is None:
+                    sys.stderr = devnull
+            except Exception:
+                pass
 
 
 def main() -> None:
@@ -203,6 +198,10 @@ def main() -> None:
         return
 
     httpd, port = _create_server_with_fallback(args.host, args.port)
+    try:
+        storage.ensure_daily_cold_backup()
+    except Exception:
+        pass
     url = f"http://{args.host}:{port}"
 
     print("=" * 60)

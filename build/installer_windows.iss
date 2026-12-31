@@ -2,7 +2,7 @@
 ; Safe overwrite upgrade: NEVER touches {userdocs}\DocuLab_Data
 
 #ifndef MyAppVersion
-  #define MyAppVersion "4.0.1"
+  #define MyAppVersion "4.1.0"
 #endif
 
 #define MyAppName "史师傅厨房 (DocuLab)"

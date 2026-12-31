@@ -9,24 +9,33 @@ on:
 
 jobs:
   test:
-    name: Python unittest & JS/CSS Checks
+    name: Python ${{ matrix.python-version }} unittest & JS/CSS Checks
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.13']
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-      - name: Set up Python 3.11
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python-version }}
       - name: Set up Node 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Python bytecode compile check
-        run: python3 -m compileall -q core build tests
+      - name: Python bytecode & SyntaxWarning check
+        run: python3 -W error::SyntaxWarning -m compileall -q core build tests
       - name: Frontend JS syntax & CSS brace check
         run: |
           node --check web/app.js
-          python3 -c 'from pathlib import Path; s = Path("web/styles.css").read_text(encoding="utf-8"); assert s.count("{") == s.count("}"), "CSS brace mismatch"'
+          node --check web/writer.js
+          for f in web/modules/*.js; do node --check "$f"; done
+          python3 -c 'from pathlib import Path
+for css in ("web/tokens.css", "web/styles.css", "web/writer.css"):
+    s = Path(css).read_text(encoding="utf-8")
+    assert s.count("{") == s.count("}"), f"CSS brace mismatch in {css}"'
       - name: Run unittest regression suite
-        run: python3 -m unittest discover -s tests -v
+        run: python3 -W error::SyntaxWarning -m unittest discover -s tests -v

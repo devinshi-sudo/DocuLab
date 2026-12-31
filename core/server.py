@@ -19,11 +19,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from core import citation_formatter, docx_exporter, llm_client, manuscripts, obsidian_exporter, storage, updater
+from core import citation_formatter, docx_exporter, llm_client, logging_utils, manuscripts, obsidian_exporter, routes, storage, updater, validators
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "4.0.1"
-RELEASE_DATE = "2026-12-28"
+APP_VERSION = "4.1.0"
+RELEASE_DATE = "2026-12-31"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
 _STATIC_CACHE: Dict[str, Tuple[bytes, Optional[bytes], str]] = {}
 _STATIC_CACHE_LOCK = threading.Lock()
@@ -519,6 +519,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     return self._send_json({"error": "项目不存在"}, 404)
                 return self._send_json(pack)
 
+            if routes.dispatch_get(self, path, qs):
+                return
+
             if path == "/api/health":
                 return self._send_json({
                     "ok": True,
@@ -532,6 +535,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     "data_dir": str(storage.DATA_DIR),
                     "is_frozen": storage.IS_FROZEN,
                     "releases_url": storage.RELEASES_URL,
+                    "strict_offline_mode": storage.get_settings().get("strict_offline_mode", "0") == "1",
                 })
 
             if path == "/api/ai/clean-progress":
@@ -601,9 +605,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 mime = mimetypes.guess_type(str(media_path))[0] or "application/octet-stream"
                 return self._serve_file_with_range(str(media_path), mime, head_only=False)
             if path == "/api/manuscripts":
-                pid = qs.get("project_id", [""])[0]
-                if not pid:
-                    return self._send_json({"error": "缺少 project_id"}, 400)
+                pid = qs.get("project_id", ["__ALL__"])[0]
                 return self._send_json({
                     "manuscripts": manuscripts.list_manuscripts(pid),
                     "presets": {k: v["label"] for k, v in docx_exporter.DOCX_PRESETS.items()},
@@ -799,7 +801,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         raw_bytes = self.rfile.read(length)
         current_port = int(self.server.server_address[1]) if hasattr(self.server, "server_address") else 8765
         try:
-            res = updater.prepare_and_launch_zip_update(raw_bytes, APP_VERSION, current_port)
+            qs_upd = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            expected_sha256 = (self.headers.get("X-DocuLab-SHA256") or (qs_upd.get("sha256", [""])[0]) or "").strip()
+            res = updater.prepare_and_launch_zip_update(raw_bytes, APP_VERSION, current_port, expected_sha256=expected_sha256)
         except ValueError as ve:
             return self._send_json({"error": str(ve)}, 400)
         except Exception as e:
@@ -837,6 +841,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
             except ValueError as ve:
                 return self._send_json({"error": str(ve)}, 413)
+
+            if routes.dispatch_post(self, path, body):
+                return
 
             if path == "/api/service/stop":
                 _SERVICE_ACTIVE = False
@@ -1787,8 +1794,6 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 return self._send_json({"url": f"/api/writer/media/{safe_name}", "filename": safe_name, "mime_type": mime})
             if path == "/api/manuscripts":
                 pid = (body.get("project_id") or "").strip()
-                if not pid:
-                    return self._send_json({"error": "缺少 project_id"}, 400)
                 ms = manuscripts.create_manuscript(
                     project_id=pid,
                     title=body.get("title") or "未命名论文草稿",
@@ -1915,6 +1920,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 ms = manuscripts.get_manuscript(sec["manuscript_id"])
                 return self._send_json({"section": sec, "manuscript": ms})
             if path.startswith("/api/documents/"):
+                v_err = validators.validate_document_patch(body)
+                if v_err:
+                    return self._send_json({"error": v_err}, 400)
                 doc = storage.update_document(path.split("/")[3], body)
                 return self._send_json({"document": doc}) if doc else self._send_json({"error": "文献不存在"}, 404)
             self._send_json({"error": "Not found"}, 404)
@@ -1928,6 +1936,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         try:
+            if routes.dispatch_delete(self, path):
+                return
             if path.startswith("/api/providers/"):
                 return self._send_json({"ok": storage.delete_provider(path.split("/")[3])})
             if path.startswith("/api/projects/"):

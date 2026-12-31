@@ -212,6 +212,29 @@ def _urllib_request(
         raise ConnectionError(str(e.reason))
 
 
+
+def _is_local_loopback_url(url: str) -> bool:
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").strip().lower()
+    except Exception:
+        return False
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def _enforce_offline_policy(url: str) -> None:
+    try:
+        from core import storage as _st
+        if _st.get_settings().get("strict_offline_mode", "0") == "1":
+            if not _is_local_loopback_url(url):
+                raise RuntimeError(
+                    "当前已开启「严格本地离线模式」，已拦截对外网络请求（仅允许连接本机 Ollama / LM Studio 等 127.0.0.1 服务）。如需调用外部模型，请先关闭左侧栏的离线模式开关。"
+                )
+    except RuntimeError:
+        raise
+    except Exception:
+        pass
+
+
 def _http_json(
     url: str,
     method: str = "POST",
@@ -220,6 +243,7 @@ def _http_json(
     timeout: int = 180,
     net_opts: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    _enforce_offline_policy(url)
     req_headers = {"User-Agent": "DocuLab/2.7", "Accept": "application/json"}
     if headers:
         req_headers.update(headers)
@@ -519,6 +543,7 @@ def _http_raw(
     timeout: int = 180,
     net_opts: Optional[Dict[str, Any]] = None,
 ) -> str:
+    _enforce_offline_policy(url)
     req_headers = {"User-Agent": "DocuLab/2.7"}
     if headers:
         req_headers.update(headers)
@@ -638,6 +663,7 @@ def _http_raw_bytes(
     progress_cb: Optional[Callable[[int, int], None]] = None,
 ) -> bytes:
     """Download/upload binary payloads (e.g., MinerU presigned OSS PUT & result ZIP) via native curl first, with optional live byte progress."""
+    _enforce_offline_policy(url)
     req_headers: Dict[str, str] = {}
     if method.upper() != "PUT":
         req_headers["User-Agent"] = "DocuLab/3.2"
@@ -1380,6 +1406,7 @@ def _http_post_binary_with_status(
     net_opts: Optional[Dict[str, Any]] = None,
 ) -> Tuple[int, str, bytes]:
     """POST multipart/binary data and return (status_code, content_type, raw_bytes) cleanly for MinerU 4.x ZIP/202."""
+    _enforce_offline_policy(url)
     req_headers = {"User-Agent": "DocuLab/3.3"}
     req_headers.update(headers)
     verify_ssl = str((net_opts or {}).get("verify_ssl", "true")).lower() != "false"

@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>史师傅厨房 · AI 史料研读工作台</title>
   <link rel="icon" id="appFavicon" href="/api/brand-logo?v=3.2.2" />
-  <link rel="stylesheet" href="/styles.css?v=4.0.1" />
-  <link rel="stylesheet" href="/writer.css?v=4.0.1" />
+  <link rel="stylesheet" href="/tokens.css?v=4.1.0" />
+  <link rel="stylesheet" href="/styles.css?v=4.1.0" />
+  <link rel="stylesheet" href="/writer.css?v=4.1.0" />
   <script src="/vendor/pdf.min.js?v=3.2.0" defer></script>
 </head>
 <body>
@@ -73,6 +74,8 @@
         <button class="nav-item" data-view="obsidian"><svg class="ui-ic"><use href="#ic-sync"/></svg><span>知识同步</span></button>
         <button class="nav-item" data-view="writer"><svg class="ui-ic"><use href="#ic-edit"/></svg><span>论文写作</span></button>
         <button class="nav-item" data-view="providers"><svg class="ui-ic"><use href="#ic-sliders"/></svg><span>平台设置</span></button>
+        <div class="dl-nav-sep" aria-hidden="true"></div>
+        <button type="button" class="dl-nav-tool" id="btnOpenBibImport" title="从本机 Zotero 或 EndNote / RIS / BibTeX 一键导入书目"><svg class="ui-ic"><use href="#ic-download"/></svg><span>导入书目</span></button>
       </nav>
 
       <div class="nav-footer">
@@ -85,6 +88,10 @@
         <button type="button" class="glass-mode-btn" id="btnGlassToggle" title="切换界面材质：macOS Golden Gate 标准液态玻璃 / 静谧实底护眼">
           <span class="glass-mode-dot" aria-hidden="true"></span>
           <span id="glassModeLabel">标准玻璃</span>
+        </button>
+        <button type="button" class="dl-offline-pill" id="btnOfflineModeToggle" aria-pressed="false" title="开启后仅允许连接本机 Ollama / LM Studio，拦截一切对外商业 API 请求">
+          <span class="dl-offline-pill-left"><span class="dl-offline-dot" aria-hidden="true"></span><span>严格离线模式</span></span>
+          <span class="dl-offline-state" id="offlineModeStateText">未开启</span>
         </button>
         <div class="active-model-card" id="sidebarModelStatus">
           <div class="status-label-row">
@@ -238,6 +245,7 @@
                 <button class="ctx-menu-item" id="btnOcrOnly"><svg class="ui-ic ui-ic-sm"><use href="#ic-eye"/></svg>仅识别原文（不翻译）</button>
                 <button class="ctx-menu-item" id="btnProofreadOcr"><svg class="ui-ic ui-ic-sm"><use href="#ic-search"/></svg>视觉二次精校（复核模糊字迹）</button>
                 <button class="ctx-menu-item" id="btnReocrCompare"><svg class="ui-ic ui-ic-sm"><use href="#ic-sync"/></svg>换模型重识并互校…</button>
+                <button class="ctx-menu-item" id="btnOfflineOcrLocal" title="调用本机 Apple Vision / Tesseract 纯离线识图，全程不联网">🔒 本地离线识图（Apple Vision / Tesseract）</button>
               </div>
             </div>
             <button class="btn btn-soft btn-sm" id="btnTranslateOnly"><svg class="ui-ic ui-ic-sm"><use href="#ic-globe"/></svg>精译 / 重译</button>
@@ -255,7 +263,9 @@
                 <button class="icon-btn" id="btnZoomOut" title="缩小">－</button>
                 <span id="zoomLabel" class="zoom-label">100%</span>
                 <button class="icon-btn" id="btnZoomIn" title="放大">＋</button>
+                <button class="icon-btn" id="btnRotateLeft" title="逆时针旋转 90°">↺</button>
                 <button class="icon-btn" id="btnRotate" title="旋转 90°"><svg class="ui-ic ui-ic-xs"><use href="#ic-rotate"/></svg></button>
+                <button class="icon-btn" id="btnInvertImage" aria-pressed="false" title="反色显示（适合阅读褪色缩微胶片或负片档案）">◐</button>
                 <button class="icon-btn" id="btnContrast" title="高对比度增强（识别时同步增强褪色字迹）"><svg class="ui-ic ui-ic-xs"><use href="#ic-contrast"/></svg></button>
                 <button class="icon-btn" id="btnCropMode" title="框选局部高清重识（拖动框选潦草手写眉批或模糊字迹）"><svg class="ui-ic ui-ic-xs"><use href="#ic-crop"/></svg></button>
                 <button class="icon-btn" id="btnResetView" title="重置视图"><svg class="ui-ic ui-ic-xs"><use href="#ic-reset"/></svg></button>
@@ -573,6 +583,8 @@
               <option value="chicago_en">Word：Chicago 17th 英文格式</option>
               <option value="thesis_cn">Word：学位论文通用格式</option>
             </select>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnWriterVersions" title="查看章节历史快照、红绿对比与一键回滚">版本历史</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnWriterChecklist" title="定稿前逐条复核全部脚注（含作者自填注），支持写核对备注与导出">引文核对表</button>
             <button type="button" class="btn btn-sm btn-primary" id="btnWriterExportDocx">导出 Word (.docx)</button>
             <button type="button" class="btn btn-sm btn-ghost" id="btnWriterToggleRepo" title="展开或收起右侧史料仓库">史料仓库</button>
           </div>
@@ -761,6 +773,7 @@
               <button type="button" class="writer-subfilter-pill active" data-kind="all">全部</button>
               <button type="button" class="writer-subfilter-pill" data-kind="annotation">标注批注</button>
               <button type="button" class="writer-subfilter-pill" data-kind="note">个人笔记</button>
+              <button type="button" class="writer-subfilter-expand-btn" id="btnWriterRepoExpandAll" title="一键展开或收起全部史料分组">全部展开</button>
             </div>
             <div class="writer-repo-list" id="writerRepoList"></div>
           </aside>
@@ -1220,11 +1233,49 @@
                 <button type="button" class="btn btn-primary btn-sm hidden" id="btnDownloadInstaller" title="前往发布页下载新版 .dmg（Mac）或 Setup.exe（Windows）覆盖安装，个人数据完整保留">下载新版安装包 (.dmg / .exe)</button>
                 <input type="file" id="updateZipFileInput" accept=".zip" hidden />
               </div>
+              <div class="dl-sha256-row">
+                <input type="text" class="dl-sha256-input" id="v41UpdateSha256Input" placeholder="可选：粘贴官方 SHA256 校验码（64 位十六进制）用于热更新前完整性核验" autocomplete="off" />
+                <button type="button" class="btn btn-soft btn-xs" id="btnV41RollbackCode" disabled title="将程序源码回滚至上次热更新前的备份">回滚上次热更新源码</button>
+              </div>
               <div class="legacy-cleanup-bar hidden" id="legacyCleanupBar">
                 <span class="legacy-cleanup-text" id="legacyCleanupText">检测到旧版残留数据可清理以释放磁盘空间</span>
                 <button type="button" class="btn btn-danger-ghost btn-xs" id="btnCleanupLegacyData">一键清理旧数据</button>
               </div>
               <div class="storage-meta-hint" style="margin-top:8px;margin-bottom:0;">提示：如数据目录所在「文稿 / 文档」文件夹开启了 iCloud 或 OneDrive 同步，请避免两台电脑同时打开同一份数据库。</div>
+            </div>
+
+            <div class="card settings-card" id="v41FoundationCard">
+              <div class="settings-card-head">
+                <div>
+                  <h3>稳定性与隐私安全中心（v4.1 底座）</h3>
+                  <p class="settings-card-desc">控制严格本地离线隐私模式、自动冷备份快照、源码回滚状态与脱敏诊断日志导出。</p>
+                </div>
+                <span class="dl-badge-muted" id="v41OfflineBadge">正常联网</span>
+              </div>
+              <div class="dl-foundation-grid">
+                <div class="dl-foundation-tile">
+                  <div class="dl-foundation-tile-head"><span>严格本地离线隐私模式</span></div>
+                  <div class="dl-foundation-meta" id="v41LocalRuntimeInfo">点击下方按钮探测本机 Ollama / LM Studio 状态</div>
+                  <div class="dl-foundation-actions">
+                    <button type="button" class="btn btn-soft btn-xs" id="btnV41ToggleOffline">切换离线模式</button>
+                    <button type="button" class="btn btn-soft btn-xs" id="btnV41ProbeLocalAI">探测本机模型</button>
+                  </div>
+                </div>
+                <div class="dl-foundation-tile">
+                  <div class="dl-foundation-tile-head"><span>SQLite 自动冷备份与诊断日志</span></div>
+                  <div class="dl-backup-list" id="v41BackupList">加载中...</div>
+                  <div class="dl-foundation-meta" id="v41CodeRollbackInfo"></div>
+                  <div class="dl-foundation-actions">
+                    <button type="button" class="btn btn-primary btn-xs" id="btnV41ManualBackup">立即创建冷备份</button>
+                    <button type="button" class="btn btn-soft btn-xs" id="btnV41ExportDiagLog">导出脱敏诊断日志 (.txt)</button>
+                    <button type="button" class="btn btn-soft btn-xs" id="btnV41ExportJson">导出纯 JSON</button>
+                  </div>
+                  <div class="dl-foundation-actions" style="margin-top:6px;">
+                    <input type="password" id="v41BackupPwdInput" class="input-xs" placeholder="输入密码（≥4位）导出加密备份" style="flex:1;min-width:140px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;" />
+                    <button type="button" class="btn btn-soft btn-xs" id="btnV41ExportEncrypted">导出加密备份 (.dlbak)</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="card settings-card">
@@ -1810,11 +1861,11 @@
         <img class="about-logo" id="aboutLogoImg" src="/api/brand-logo?v=3.2.2" alt="Logo" />
         <div class="about-title" id="aboutBrandTitle">史师傅厨房 · DocuLab</div>
         <div class="about-sub" id="aboutBrandSub">AI 史料研读工作台</div>
-        <span class="about-ver-pill" id="aboutVersionText">Version 3.7.0</span>
+        <span class="about-ver-pill" id="aboutVersionText">Version 4.1.0</span>
       </div>
       <div class="about-meta-card">
         <div class="about-meta-row" id="aboutDeveloperText">Developed by Devin Shi, with assistance of AI</div>
-        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-28</div>
+        <div class="about-meta-row about-meta-date" id="aboutReleaseDateText">Release Date: 2026-12-31</div>
         <div class="about-actions-row">
           <button type="button" class="btn btn-soft btn-xs" id="btnAboutOpenDataDir">打开数据目录</button>
           <button type="button" class="btn btn-primary btn-xs" id="btnAboutImportUpdateZip">导入升级包 (.zip) 一键升级</button>
@@ -1874,8 +1925,36 @@
     </button>
   </div>
 
-  <script src="/writer.js?v=4.0.1"></script>
-  <script src="/app.js?v=4.0.1"></script>
+  <script src="/writer.js?v=4.1.0"></script>
+  <script src="/app.js?v=4.1.0"></script>
+  <script type="module" src="/modules/v41_foundation.js?v=4.1.0"></script>
+  <script type="module" src="/modules/image_tools.js?v=4.1.0"></script>
+  <script type="module" src="/modules/version_diff.js?v=4.1.0"></script>
+  <div class="dl-dialog-backdrop hidden" id="v41ChecklistModal" role="dialog" aria-modal="true" aria-labelledby="v41ChecklistTitle">
+    <div class="dl-dialog-card dl-ck-dialog">
+      <div class="dl-dialog-head">
+        <div>
+          <h3 id="v41ChecklistTitle">引文核对表</h3>
+          <div class="dl-foundation-meta" id="v41ChecklistSummary">加载中...</div>
+        </div>
+        <div class="dl-ck-head-actions">
+          <button type="button" class="btn btn-soft btn-xs" id="btnV41ChecklistExportMd">导出 Markdown</button>
+          <button type="button" class="btn btn-primary btn-xs" id="btnV41ChecklistExportHtml">导出打印版 HTML</button>
+          <button type="button" class="icon-btn" id="btnV41ChecklistClose" aria-label="关闭">✕</button>
+        </div>
+      </div>
+      <div class="dl-ck-filters">
+        <button type="button" class="btn btn-xs btn-ghost active" data-ck-filter="all">全部脚注</button>
+        <button type="button" class="btn btn-xs btn-ghost" data-ck-filter="unchecked">仅待复核</button>
+        <button type="button" class="btn btn-xs btn-ghost" data-ck-filter="custom">作者自填 / 复合注</button>
+        <button type="button" class="btn btn-xs btn-ghost" data-ck-filter="mismatch">疑似偏差</button>
+      </div>
+      <div class="dl-ck-body" id="v41ChecklistBody"></div>
+    </div>
+  </div>
+  <div class="dl-task-dock hidden" id="v41TaskDock" aria-live="polite"></div>
+  <script type="module" src="/modules/citation_checklist.js?v=4.1.0"></script>
+  <script type="module" src="/modules/task_and_focus.js?v=4.1.0"></script>
 
   <!-- Unified Theme-Aware Dialog Modal (replaces native browser alert/confirm/prompt) -->
   <div class="dl-dialog-backdrop hidden" id="doculabDialogModal" role="dialog" aria-modal="true">
@@ -1889,5 +1968,92 @@
       </div>
     </div>
   </div>
+
+  <!-- v4.1 Manuscript Version History & Red/Green Diff Modal -->
+  <div class="dl-dialog-backdrop hidden" id="v41VersionModal" role="dialog" aria-modal="true">
+    <div class="dl-version-modal-card">
+      <div class="dl-version-head">
+        <div>
+          <div style="font-size:15px;font-weight:700;">论文草稿版本历史与对比</div>
+          <div style="font-size:12px;color:var(--text-muted);" id="v41VersionSubtitle">当前章节</div>
+        </div>
+        <button type="button" class="btn btn-xs btn-ghost" id="btnV41CloseVersionModal">关闭</button>
+      </div>
+      <div class="dl-version-milestone-bar">
+        <input type="text" class="dl-sha256-input" id="v41MilestoneInput" placeholder="输入里程碑名称（如：初稿、导师一审稿、返修稿）" />
+        <button type="button" class="btn btn-xs btn-primary" id="btnV41SaveMilestone">保存里程碑快照</button>
+      </div>
+      <div class="dl-version-body">
+        <div class="dl-rev-list" id="v41RevList"></div>
+        <div class="dl-diff-pane">
+          <div class="dl-diff-summary" id="v41DiffSummary">请选择左侧版本快照进行对比</div>
+          <div class="dl-diff-viewer" id="v41DiffViewer"></div>
+        </div>
+      </div>
+      <div class="dl-version-foot">
+        <button type="button" class="btn btn-sm btn-primary" id="btnV41RestoreRev" disabled>一键回滚到此版本（自动备份当前稿）</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v4.1 Phase 2: External Bibliography Importer Modal (Zotero read-only + EndNote/RIS/BibTeX) -->
+  <div class="dl-dialog-backdrop hidden" id="v41BibImportModal" role="dialog" aria-modal="true" aria-labelledby="v41BibModalTitle">
+    <div class="dl-dialog-card dl-bib-dialog">
+      <div class="dl-dialog-head">
+        <div class="dl-dialog-head-text">
+          <h3 id="v41BibModalTitle">导入外部书目</h3>
+          <div class="dl-dialog-sub">只读接入 Zotero 或导入 EndNote / RIS / BibTeX，自动按题名与 DOI 去重</div>
+        </div>
+        <button type="button" class="dl-dialog-close" id="btnV41BibClose" aria-label="关闭" title="关闭">✕</button>
+      </div>
+      <div class="dl-bib-target-row">
+        <label class="dl-bib-field">
+          <span>目标项目书库</span>
+          <select id="v41BibTargetProject" class="dl-bib-select"></select>
+        </label>
+        <label class="dl-bib-field">
+          <span>归入分类文件夹（可选）</span>
+          <input type="text" id="v41BibFolderInput" class="dl-bib-input" placeholder="如：Zotero 书目 / 近代史参考" autocomplete="off" />
+        </label>
+      </div>
+      <div class="dl-bib-tabs" role="tablist">
+        <button type="button" class="dl-bib-tab active" data-bib-tab="zotero" role="tab">Zotero 本机直连</button>
+        <button type="button" class="dl-bib-tab" data-bib-tab="file" role="tab">EndNote / RIS / BibTeX 文件</button>
+      </div>
+      <div class="dl-bib-pane" id="v41BibZoteroPane">
+        <div class="dl-bib-inline-row">
+          <input type="text" id="v41ZoteroPathInput" class="dl-bib-input" placeholder="默认自动探测 ~/Zotero/zotero.sqlite，也可粘贴路径" autocomplete="off" />
+          <button type="button" class="btn btn-xs btn-soft" id="btnV41ZoteroProbe">重新探测</button>
+        </div>
+        <div class="dl-bib-status" id="v41ZoteroStatus">等待探测本机 Zotero 数据库...</div>
+        <div class="dl-bib-inline-row">
+          <select id="v41ZoteroCollectionSelect" class="dl-bib-select" style="flex:1;"><option value="all">全部文献</option></select>
+          <button type="button" class="btn btn-xs btn-soft" id="btnV41ZoteroPreview">预览题录</button>
+        </div>
+      </div>
+      <div class="dl-bib-pane hidden" id="v41BibFilePane">
+        <div class="dl-bib-inline-row">
+          <input type="file" id="v41BibFileInput" accept=".xml,.enw,.ris,.bib,.txt" class="dl-bib-file" />
+          <button type="button" class="btn btn-xs btn-soft" id="btnV41BibFilePreview">解析预览</button>
+        </div>
+        <textarea id="v41BibPasteInput" class="dl-bib-textarea" rows="4" placeholder="支持拖选 .xml / .enw / .ris / .bib 文件，或直接在此粘贴题录文本..."></textarea>
+      </div>
+      <div class="dl-bib-preview-box" id="v41BibPreviewBox">
+        <div class="dl-diff-empty">选择 Zotero 集合或上传题录文件后点击预览，确认无误即可一键导入。</div>
+      </div>
+      <div class="dl-bib-footer">
+        <label class="dl-bib-pdf-check" title="勾选后，若书目关联了本机已存在的 PDF 文件，将复制一份到 DocuLab 独立数据目录中，不会改动原文件">
+          <input type="checkbox" id="v41BibImportPdfCheck" />
+          <span>同时导入关联的本地 PDF 原文（复制副本）</span>
+        </label>
+        <div class="dl-bib-footer-actions">
+          <button type="button" class="btn btn-sm btn-ghost" id="btnV41BibCancel">取消</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btnV41BibDoImport">开始去重导入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/modules/bib_import.js?v=4.1.0"></script>
 </body>
 </html>
