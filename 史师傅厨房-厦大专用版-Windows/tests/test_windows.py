@@ -41,15 +41,18 @@ class WindowsRuntime(unittest.TestCase):
 
     @patch.object(wr, "download")
     def test_offline_and_cuda(self, fetch):
+        with self.assertRaisesRegex(RuntimeError, "严格离线"):
+            wr.prepare("auto", offline=True)
+        fetch.assert_not_called()
         (wr.WHEELS / "cpu").mkdir(parents=True)
         with patch.object(wr, "install", side_effect=self.fake_install) as setup:
-            cpu = wr.prepare("auto")
+            cpu = wr.prepare("auto", offline=True)
             self.assertTrue(wr.ready(cpu))
             self.assertEqual(wr.prepare("cpu"), cpu)
             fetch.assert_not_called()
             self.assertEqual(setup.call_count, 1)
             gpu = wr.prepare("cuda")
-            self.assertEqual(wr.prepare("auto"), gpu)
+            self.assertEqual(wr.prepare("auto", offline=True), gpu)
             self.assertEqual(wr.prepare("cpu"), cpu)
             self.assertNotEqual(gpu, cpu)
             self.assertEqual(fetch.call_count, 1)
