@@ -190,7 +190,7 @@ def init_manuscript_tables(conn: Optional[sqlite3.Connection] = None) -> None:
                 author TEXT NOT NULL DEFAULT '',
                 abstract TEXT NOT NULL DEFAULT '',
                 keywords TEXT NOT NULL DEFAULT '',
-                citation_style TEXT NOT NULL DEFAULT 'lishi',
+                citation_style TEXT NOT NULL DEFAULT 'auto',
                 docx_preset TEXT NOT NULL DEFAULT 'lishi_journal',
                 footnotes_json TEXT NOT NULL DEFAULT '{}',
                 typography_json TEXT NOT NULL DEFAULT '{}',
@@ -251,7 +251,7 @@ def init_manuscript_tables(conn: Optional[sqlite3.Connection] = None) -> None:
                         author TEXT NOT NULL DEFAULT '',
                         abstract TEXT NOT NULL DEFAULT '',
                         keywords TEXT NOT NULL DEFAULT '',
-                        citation_style TEXT NOT NULL DEFAULT 'lishi',
+                        citation_style TEXT NOT NULL DEFAULT 'auto',
                         docx_preset TEXT NOT NULL DEFAULT 'lishi_journal',
                         footnotes_json TEXT NOT NULL DEFAULT '{}',
                         typography_json TEXT NOT NULL DEFAULT '{}',
@@ -265,7 +265,7 @@ def init_manuscript_tables(conn: Optional[sqlite3.Connection] = None) -> None:
                     )
                     SELECT
                         id, COALESCE(project_id, ''), title, COALESCE(subtitle, ''), COALESCE(author, ''),
-                        COALESCE(abstract, ''), COALESCE(keywords, ''), COALESCE(citation_style, 'lishi'),
+                        COALESCE(abstract, ''), COALESCE(keywords, ''), COALESCE(citation_style, 'auto'),
                         COALESCE(docx_preset, 'lishi_journal'), COALESCE(footnotes_json, '{}'),
                         COALESCE(typography_json, '{}'), created_at, updated_at
                     FROM manuscripts;
@@ -370,6 +370,9 @@ def _format_footnote_text(
     doc_id = (fn_meta.get("doc_id") or "").strip()
     page_str = str(fn_meta.get("page_number") or "").strip()
 
+    fn_override = str(fn_meta.get("style_override") or "").strip().lower()
+    eff_style = fn_override if fn_override in ("lishi", "chicago", "auto") else style
+
     bib: Optional[Dict[str, Any]] = None
     if doc_id:
         if doc_id not in doc_cache:
@@ -381,11 +384,11 @@ def _format_footnote_text(
                 if auto_ibid and seen_doc_ids is not None and doc_id in seen_doc_ids:
                     is_consec = (prev_doc_id == doc_id)
                     same_pg = is_consec and (prev_page == page_str)
-                    rep_text, rep_form = _format_repeat_footnote(bib, page_str, style, is_consec, same_pg)
+                    rep_text, rep_form = _format_repeat_footnote(bib, page_str, eff_style, is_consec, same_pg)
                     return rep_text, bib, rep_form
-                if style == "chicago":
+                if eff_style == "chicago":
                     formatted = citation_formatter.format_chicago_footnote(bib, page_str)
-                elif style == "auto":
+                elif eff_style == "auto":
                     formatted = citation_formatter.format_auto_footnote(bib, page_str)
                 else:
                     formatted = citation_formatter.format_lishi_footnote(bib, page_str)
@@ -405,7 +408,7 @@ def resolve_manuscript_citations(manuscript: Dict[str, Any]) -> Dict[str, Any]:
     assign sequential numbers 1..N, format dynamically (supporting Ibid./同前引 & short notes),
     and assemble a deduplicated bibliography list.
     """
-    style = manuscript.get("citation_style") or "lishi"
+    style = manuscript.get("citation_style") or "auto"
     typo = normalize_typography(manuscript.get("typography"))
     auto_ibid = bool(typo.get("auto_ibid", True))
     footnotes_map: Dict[str, Any] = manuscript.get("footnotes") or {}
@@ -482,6 +485,7 @@ def resolve_manuscript_citations(manuscript: Dict[str, Any]) -> Dict[str, Any]:
                     "page_number": page_str,
                     "segment_id": str(meta.get("segment_id") or ""),
                     "custom_text": str(meta.get("custom_text") or ""),
+                    "style_override": str(meta.get("style_override") or ""),
                     "sources_count": len(sources) if sources else (1 if doc_id else 0),
                     "cite_form": "composite" if len(sources) > 1 else cite_form,
                     "formatted_text": text,
@@ -607,14 +611,14 @@ def create_manuscript(
     project_id: str = "",
     title: str = "未命名论文草稿",
     author: str = "",
-    citation_style: str = "lishi",
+    citation_style: str = "auto",
     docx_preset: str = "lishi_journal",
 ) -> Dict[str, Any]:
     init_manuscript_tables()
     mid = "ms_" + uuid.uuid4().hex[:12]
     now = _now()
     clean_title = (title or "").strip() or "未命名论文草稿"
-    style = citation_style if citation_style in ("lishi", "chicago", "auto") else "lishi"
+    style = citation_style if citation_style in ("lishi", "chicago", "auto") else "auto"
     preset = docx_preset if docx_preset in ("lishi_journal", "chicago_en", "thesis_cn") else "lishi_journal"
 
     conn = storage.get_conn()
@@ -1072,7 +1076,7 @@ def _norm_dedup_text(text: str) -> str:
 def get_project_materials(
     project_id: str,
     query: str = "",
-    citation_style: str = "lishi",
+    citation_style: str = "auto",
     current_manuscript_id: str = "",
 ) -> Dict[str, Any]:
     """
@@ -1083,7 +1087,7 @@ def get_project_materials(
     """
     init_manuscript_tables()
     q = (query or "").strip().lower()
-    style = citation_style if citation_style in ("lishi", "chicago", "auto") else "lishi"
+    style = citation_style if citation_style in ("lishi", "chicago", "auto") else "auto"
     cur_mid = (current_manuscript_id or "").strip()
 
     scope_pid = (project_id or "").strip()
@@ -1588,7 +1592,7 @@ def get_document_page_context(doc_id: str, pdf_page: int) -> Dict[str, Any]:
 
 def format_citation_preview(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Format a library or manual citation for insertion into a composite footnote."""
-    style = (payload.get("style") or "lishi").strip().lower()
+    style = (payload.get("style") or "auto").strip().lower()
     page_str = str(payload.get("page_number") or "").strip()
     doc_id = (payload.get("doc_id") or "").strip()
     if doc_id:

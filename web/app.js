@@ -5973,9 +5973,25 @@ const WESTERN_PARTICLES_JS = new Set([
 ]);
 const WESTERN_SUFFIXES_JS = new Set(["jr.", "jr", "sr.", "sr", "ii", "iii", "iv", "v", "phd", "md"]);
 
+function normalizeBibLanguageJs(val) {
+  const s = String(val || "").trim().toLowerCase();
+  if (["zh", "cn", "zh-cn", "zh-tw", "chinese", "lishi"].includes(s)) return "zh";
+  if (["en", "foreign", "western", "chicago", "english", "fr", "de", "ja", "ru", "es", "it", "la"].includes(s)) return "en";
+  return "";
+}
+
 function isChineseBibJs(bib, doc = null) {
   const b = normalizeBibJs(bib, doc);
-  return hasCjkText(`${b.title} ${b.journal} ${b.publisher} ${b.author} ${b.archive_info}`);
+  if (b.language === "zh") return true;
+  if (b.language === "en") return false;
+  const titlePub = `${b.title} ${b.publisher} ${b.journal}`;
+  if (/[぀-ヿ]/.test(titlePub)) return false;
+  const sample = `${b.title} ${b.journal} ${b.publisher} ${b.author} ${b.archive_info}`;
+  const cjkCount = (sample.match(/[一-鿿]/g) || []).length;
+  if (cjkCount === 0) return false;
+  const latinCount = (sample.match(/[A-Za-z]/g) || []).length;
+  if (latinCount === 0) return true;
+  return (cjkCount * 2.8) >= latinCount;
 }
 
 function stripEditorRoleJs(raw) {
@@ -6205,6 +6221,7 @@ function normalizeBibJs(raw, doc = null) {
   const offset = parseInt(d.page_offset, 10);
   return {
     category: cat,
+    language: normalizeBibLanguageJs(d.language || d.citation_lang || d.lang),
     author: String(d.author || d.authors || "").trim(),
     translator: String(d.translator || d.translators || "").trim(),
     title: String(d.title || (doc && doc.title) || "").trim(),
@@ -6861,6 +6878,7 @@ function initCitationAndBibTools() {
     const offset = parseInt($("#bibPageOffset").value, 10);
     return {
       category: $("#bibCategory").value || "archive",
+      language: normalizeBibLanguageJs($("#bibLanguage")?.value || ""),
       author: $("#bibAuthor").value.trim(),
       title: $("#bibTitle").value.trim(),
       translator: $("#bibTranslator").value.trim(),
@@ -6899,8 +6917,12 @@ function initCitationAndBibTools() {
     const effStyle = mode === "auto" ? (isZh ? "lishi" : "chicago") : mode;
     const styleLabel = effStyle === "chicago" ? "Chicago 18th" : "《历史研究》";
     const badgeText = mode === "auto"
-      ? (isZh ? "自动识别：中文文献 → 《历史研究》规范" : "自动识别：外文文献 → Chicago 18th 规范")
-      : `当前手动指定：${styleLabel}`;
+      ? (b.language === "zh"
+          ? "已指定语种：中文文献 → 《历史研究》规范"
+          : (b.language === "en"
+              ? "已指定语种：外文文献 → Chicago 18th 规范"
+              : (isZh ? "自动识别：中文文献 → 《历史研究》规范" : "自动识别：外文文献 → Chicago 18th 规范")))
+      : `当前手动预览：${styleLabel}`;
     const bibMd = formatCitationByStyle(effStyle, "bibliography", b, bibEditState.docObj);
     const fnMd = formatCitationByStyle(effStyle, "footnote", b, bibEditState.docObj, "");
     const previewEl = $("#bibLivePreview");
@@ -6940,6 +6962,7 @@ function initCitationAndBibTools() {
   const fillBibForm = (bib, docObj) => {
     const b = normalizeBibJs(bib, docObj);
     $("#bibCategory").value = b.category;
+    if ($("#bibLanguage")) $("#bibLanguage").value = b.language || "";
     $("#bibAuthor").value = b.author;
     $("#bibTitle").value = b.title;
     $("#bibTranslator").value = b.translator;
@@ -6971,7 +6994,7 @@ function initCitationAndBibTools() {
     bibModal.classList.remove("hidden");
   };
 
-  ["#bibCategory", "#bibAuthor", "#bibTitle", "#bibTranslator", "#bibYear", "#bibPublisher", "#bibPlace", "#bibJournal", "#bibVolume", "#bibIssue", "#bibArchiveInfo", "#bibDoiIsbn", "#bibPageOffset", "#bibBodyStartPdf", "#bibRomanStartPdf", "#bibRomanUpper"].forEach((sel) => {
+  ["#bibCategory", "#bibLanguage", "#bibAuthor", "#bibTitle", "#bibTranslator", "#bibYear", "#bibPublisher", "#bibPlace", "#bibJournal", "#bibVolume", "#bibIssue", "#bibArchiveInfo", "#bibDoiIsbn", "#bibPageOffset", "#bibBodyStartPdf", "#bibRomanStartPdf", "#bibRomanUpper"].forEach((sel) => {
     if ($(sel)) $(sel).addEventListener("input", updateBibLivePreview);
     if ($(sel)) $(sel).addEventListener("change", updateBibLivePreview);
   });

@@ -2242,5 +2242,108 @@ class DocuLabCoreTestSuite(unittest.TestCase):
             self.assertEqual(bnew["created_project"]["name"], "TreatyPorts")
 
 
+    def test_31_v41_bib_language_routing_and_per_footnote_override(self):
+        """v4.1.0: Smart bib language auto-routing (default), explicit bib language, and per-footnote style override."""
+        from core import citation_formatter
+
+        # 1. Smart auto-detection: English book with parenthetical Chinese term stays Foreign (Chicago 18th)
+        en_with_cjk = {
+            "category": "book",
+            "author": "John King Fairbank",
+            "title": "Trade and Diplomacy on the China Coast (近代中国通商)",
+            "publisher": "Harvard University Press",
+            "year": "1953",
+        }
+        self.assertFalse(citation_formatter.is_chinese_bib(en_with_cjk))
+
+        # Chinese article with English acronym stays Chinese (《历史研究》)
+        zh_with_en = {
+            "category": "article",
+            "author": "张三",
+            "title": "近代中国的 YMCA 社会调查",
+            "journal": "历史研究",
+            "year": "2024",
+            "issue": "2",
+        }
+        self.assertTrue(citation_formatter.is_chinese_bib(zh_with_en))
+
+        # Japanese kana title defaults to Foreign (Chicago 18th) unless overridden
+        ja_book = {
+            "category": "book",
+            "author": "宮崎市定",
+            "title": "アジア史研究の課題",
+            "publisher": "岩波書店",
+            "year": "1975",
+        }
+        self.assertFalse(citation_formatter.is_chinese_bib(ja_book))
+
+        # Explicit bib language override wins over auto-detection
+        en_forced_zh = dict(en_with_cjk, language="zh")
+        self.assertTrue(citation_formatter.is_chinese_bib(en_forced_zh))
+        zh_forced_en = dict(zh_with_en, language="en")
+        self.assertFalse(citation_formatter.is_chinese_bib(zh_forced_en))
+
+        # 2. New manuscript defaults to 'auto' and routes Chinese -> 《历史研究》, Foreign -> Chicago 18th
+        proj = self.storage.create_project({"name": "Bib Language Routing Test"})
+        doc_zh = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "中国近代史论",
+            "bib": {
+                "category": "book",
+                "author": "陈寅恪",
+                "title": "唐代政治史述论稿",
+                "place": "北京",
+                "publisher": "生活·读书·新知三联书店",
+                "year": "2001",
+            },
+        })
+        doc_en = self.storage.create_document({
+            "project_id": proj["id"],
+            "title": "Modern China Study",
+            "bib": en_with_cjk,
+        })
+
+        st, _, m_res = self._request("POST", "/api/manuscripts", {
+            "project_id": proj["id"],
+            "title": "中英混引默认自动分流测试",
+        })
+        self.assertEqual(st, 200)
+        ms = m_res["manuscript"]
+        self.assertEqual(ms["citation_style"], "auto")
+        sec_id = ms["sections"][0]["id"]
+
+        # Insert 3 footnotes:
+        # fn1 -> Chinese doc (auto -> 《历史研究》)
+        # fn2 -> English doc with parenthetical CJK (auto -> Chicago 18th, no publication place for 1953)
+        # fn3 -> English doc with explicit per-footnote style_override="lishi"
+        st, _, upd = self._request("PUT", f"/api/sections/{sec_id}", {
+            "content_html": (
+                '<p>中文引文<span class="fn-ref" data-fn-id="fn1">[1]</span>，'
+                '英文引文<span class="fn-ref" data-fn-id="fn2">[2]</span>，'
+                '破例覆写<span class="fn-ref" data-fn-id="fn3">[3]</span>。</p>'
+            ),
+            "footnotes": {
+                "fn1": {"id": "fn1", "doc_id": doc_zh["id"], "page_number": "18"},
+                "fn2": {"id": "fn2", "doc_id": doc_en["id"], "page_number": "45"},
+                "fn3": {"id": "fn3", "doc_id": doc_en["id"], "page_number": "50", "style_override": "lishi"},
+            },
+        })
+        self.assertEqual(st, 200)
+        rfs = {r["id"]: r for r in upd["manuscript"]["rendered_footnotes"]}
+        self.assertIn("《唐代政治史述论稿》", rfs["fn1"]["formatted_text"])
+        self.assertIn("第18页", rfs["fn1"]["formatted_text"])
+        self.assertIn("*Trade and Diplomacy on the China Coast (近代中国通商)*", rfs["fn2"]["formatted_text"])
+        self.assertIn("(Harvard University Press, 1953), 45.", rfs["fn2"]["formatted_text"])
+        # fn3 overrides to lishi (consecutive repeat of doc_en -> 同前引，第50页。)
+        self.assertEqual(rfs["fn3"]["formatted_text"], "同前引，第50页。")
+        self.assertEqual(rfs["fn3"]["style_override"], "lishi")
+
+        # 3. /api/health exposes deterministic 16-char build_fingerprint for same-version restart detection
+        st_h, _, health = self._request("GET", "/api/health")
+        self.assertEqual(st_h, 200)
+        fp = health.get("build_fingerprint") or ""
+        self.assertEqual(len(fp), 16)
+        self.assertTrue(all(c in "0123456789abcdef" for c in fp))
+
 if __name__ == "__main__":
     unittest.main()

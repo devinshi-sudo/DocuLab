@@ -31,10 +31,40 @@ _WESTERN_PARTICLES = {
 _WESTERN_SUFFIXES = {"jr.", "jr", "sr.", "sr", "ii", "iii", "iv", "v", "phd", "md"}
 
 
+def _normalize_bib_language(val: Any) -> str:
+    """Normalize explicit bibliography language override to 'zh', 'en', or '' (auto)."""
+    s = _clean(val).lower()
+    if s in ("zh", "cn", "zh-cn", "zh-tw", "chinese", "lishi"):
+        return "zh"
+    if s in ("en", "foreign", "western", "chicago", "english", "fr", "de", "ja", "ru", "es", "it", "la"):
+        return "en"
+    return ""
+
+
 def is_chinese_bib(bib: Dict[str, Any]) -> bool:
-    """Detect whether a bibliography entry is a Chinese-language publication."""
+    """Detect whether a bibliography entry is a Chinese-language publication.
+
+    Priority:
+      1. Explicit `language` / `citation_lang` / `lang` override ('zh' -> True, 'en' -> False).
+      2. Smart auto-detection: Japanese kana -> Foreign; otherwise compare CJK vs Latin weight
+         so English titles containing occasional parenthetical Chinese terms stay Foreign.
+    """
     if not isinstance(bib, dict):
         return False
+    explicit = _normalize_bib_language(
+        bib.get("language") or bib.get("citation_lang") or bib.get("lang")
+    )
+    if explicit == "zh":
+        return True
+    if explicit == "en":
+        return False
+
+    title_pub = " ".join(
+        _clean(x) for x in (bib.get("title"), bib.get("publisher"), bib.get("container_title"), bib.get("journal")) if _clean(x)
+    )
+    if re.search(r"[぀-ヿ]", title_pub):
+        return False
+
     fields = (
         bib.get("title"),
         bib.get("container_title"),
@@ -46,7 +76,13 @@ def is_chinese_bib(bib: Dict[str, Any]) -> bool:
         bib.get("archive_info"),
     )
     sample = " ".join(_clean(x) for x in fields if _clean(x))
-    return _is_cjk(sample)
+    cjk_count = len(re.findall(r"[一-鿿]", sample))
+    if cjk_count == 0:
+        return False
+    latin_count = len(re.findall(r"[A-Za-z]", sample))
+    if latin_count == 0:
+        return True
+    return (cjk_count * 2.8) >= latin_count
 
 
 def _strip_editor_role(raw: str) -> Tuple[str, bool]:
@@ -448,8 +484,10 @@ def normalize_bib(raw_or_doc: Optional[Dict[str, Any]], doc: Optional[Dict[str, 
     translators = _clean(raw.get("translators") or raw.get("translator"))
     container = _clean(raw.get("container_title") or raw.get("journal"))
     archive_ref = _clean(raw.get("archive_ref") or raw.get("archive_info")) or _clean(doc.get("source_citation"))
+    lang = _normalize_bib_language(raw.get("language") or raw.get("citation_lang") or raw.get("lang"))
     return {
         "category": cat,
+        "language": lang,
         "authors": authors,
         "author": authors,
         "translators": translators,

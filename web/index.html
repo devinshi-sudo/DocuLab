@@ -572,10 +572,10 @@
             <span id="writerSaveBadge" class="writer-save-badge">就绪</span>
           </div>
           <div class="writer-topbar-right">
-            <select id="writerCiteStyle" class="select-pill" title="选择全文活体脚注与参考文献规范">
-              <option value="lishi">脚注：《历史研究》</option>
-              <option value="chicago">脚注：Chicago 18th</option>
-              <option value="auto">脚注：中英自动识别</option>
+            <select id="writerCiteStyle" class="select-pill" title="默认按文献语种自动分流（中文《历史研究》/ 外文 Chicago 18th），也可统一指定全文规范">
+              <option value="auto" selected>脚注：按文献语种自动</option>
+              <option value="lishi">脚注：统一《历史研究》</option>
+              <option value="chicago">脚注：统一 Chicago 18th</option>
             </select>
             <select id="writerDocxPreset" class="select-pill" title="选择导出的 Word 文档排版模板">
               <option value="lishi_journal">Word：《历史研究》期刊格式</option>
@@ -880,9 +880,9 @@
             <div class="writer-meta-field">
               <label for="writerNewMsStyle">默认脚注规范</label>
               <select id="writerNewMsStyle" class="select-pill">
-                <option value="lishi">《历史研究》规范</option>
-                <option value="chicago">Chicago 18th (Notes &amp; Bibliography)</option>
-                <option value="auto">中英自动识别</option>
+                <option value="auto" selected>按文献语种自动（中：《历史研究》/ 外：Chicago 18th）</option>
+                <option value="lishi">统一《历史研究》规范</option>
+                <option value="chicago">统一 Chicago 18th (Notes &amp; Bibliography)</option>
               </select>
             </div>
             <div class="writer-modal-actions">
@@ -899,6 +899,14 @@
             <div class="writer-meta-field hidden" id="writerFnSinglePageRow">
               <label for="writerFnSinglePage">关联文献页码（留空=不注页码；支持单页如 33、罗马页如 xxxii、或多页范围如 12-15）</label>
               <input type="text" id="writerFnSinglePage" placeholder="例如：33、xxxii 或 12-15（留空不显示页码）" />
+            </div>
+            <div class="writer-meta-field hidden" id="writerFnStyleOverrideRow">
+              <label for="writerFnStyleOverride">本条脚注格式（选填，默认跟随文献语种自动分流）</label>
+              <select id="writerFnStyleOverride" class="select-pill">
+                <option value="">跟随文献语种（默认）</option>
+                <option value="lishi">强制《历史研究》格式</option>
+                <option value="chicago">强制 Chicago 18th 格式</option>
+              </select>
             </div>
             <div class="writer-meta-field">
               <label for="writerFnTextInput">脚注正文（可自由撰写论述并穿插多条文献；英文书名/刊名用 *斜体* 标记）</label>
@@ -1720,6 +1728,14 @@
           </select>
         </div>
         <div class="form-field" style="margin-bottom:4px;">
+          <label>文献语种（决定脚注与参考文献规范）</label>
+          <select id="bibLanguage">
+            <option value="">自动识别（中：《历史研究》/ 外：Chicago 18th）</option>
+            <option value="zh">中文文献（严格按《历史研究》）</option>
+            <option value="en">外文文献（严格按 Chicago 18th）</option>
+          </select>
+        </div>
+        <div class="form-field full" style="margin-bottom:4px;">
           <label>作者 / 编者</label>
           <input type="text" id="bibAuthor" placeholder="如：陈寅恪 或 Mark Twain" />
         </div>

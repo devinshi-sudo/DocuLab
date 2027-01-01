@@ -11,6 +11,7 @@ import re
 import mimetypes
 import os
 import platform
+import sys
 import threading
 import time
 import urllib.parse
@@ -25,6 +26,53 @@ STATIC_DIR = storage.RESOURCE_DIR / "web"
 APP_VERSION = "4.1.0"
 RELEASE_DATE = "2026-12-31"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
+
+def _compute_runtime_fingerprint() -> str:
+    """Compute a fast, deterministic fingerprint of the active installation/build.
+
+    Changes whenever the app is launched from a different directory, rebuilt, or
+    overwritten in-place—allowing DocuLab.py to smoothly restart even when APP_VERSION
+    is unchanged.
+    """
+    h = hashlib.sha256()
+    h.update(f"ver:{APP_VERSION}|frozen:{int(bool(storage.IS_FROZEN))}|".encode("utf-8"))
+    try:
+        if getattr(sys, "frozen", False):
+            exe = os.path.realpath(sys.executable)
+            h.update(f"exe:{exe}|".encode("utf-8"))
+            st = os.stat(exe)
+            h.update(f"{st.st_size}:{st.st_mtime_ns}|".encode("utf-8"))
+        else:
+            root_real = os.path.realpath(str(storage.RESOURCE_DIR))
+            h.update(f"root:{root_real}|".encode("utf-8"))
+    except Exception:
+        pass
+
+    base = Path(storage.RESOURCE_DIR)
+    candidates = [
+        base / "DocuLab.py",
+        base / "web" / "index.html",
+        base / "web" / "app.js",
+        base / "web" / "writer.js",
+        base / "web" / "styles.css",
+    ]
+    for sub, pat in (("core", "*.py"), ("core/routes", "*.py"), ("web/modules", "*.js")):
+        d = base / sub
+        if d.is_dir():
+            candidates.extend(sorted(d.glob(pat)))
+    for fp in candidates:
+        try:
+            if fp.is_file():
+                st = fp.stat()
+                rel = fp.relative_to(base).as_posix()
+                h.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}|".encode("utf-8"))
+        except Exception:
+            continue
+    return h.hexdigest()[:16]
+
+
+RUNTIME_FINGERPRINT = _compute_runtime_fingerprint()
+
 _STATIC_CACHE: Dict[str, Tuple[bytes, Optional[bytes], str]] = {}
 _STATIC_CACHE_LOCK = threading.Lock()
 _SERVICE_ACTIVE = True
@@ -528,6 +576,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     "active": _SERVICE_ACTIVE,
                     "app": "DocuLab",
                     "version": APP_VERSION,
+                    "build_fingerprint": RUNTIME_FINGERPRINT,
                     "release_date": RELEASE_DATE,
                     "db_integrity_ok": storage.LAST_INTEGRITY_OK,
                     "developer": DEVELOPER_CREDIT,
@@ -588,7 +637,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/projects/") and path.endswith("/materials"):
                 pid = path.split("/")[3]
                 q = qs.get("q", [""])[0]
-                style = (qs.get("style", ["lishi"])[0] or "lishi").strip().lower()
+                style = (qs.get("style", ["auto"])[0] or "auto").strip().lower()
                 cur_mid = (qs.get("manuscript_id", [""])[0] or "").strip()
                 return self._send_json(
                     manuscripts.get_project_materials(
@@ -1798,7 +1847,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     project_id=pid,
                     title=body.get("title") or "未命名论文草稿",
                     author=body.get("author") or "",
-                    citation_style=body.get("citation_style") or "lishi",
+                    citation_style=body.get("citation_style") or "auto",
                     docx_preset=body.get("docx_preset") or "lishi_journal",
                 )
                 return self._send_json({"manuscript": ms})

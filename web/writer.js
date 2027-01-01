@@ -563,7 +563,7 @@
     if ($("writerMetaAuthor")) $("writerMetaAuthor").value = ms.author || "";
     if ($("writerMetaKeywords")) $("writerMetaKeywords").value = ms.keywords || "";
     if ($("writerMetaAbstract")) $("writerMetaAbstract").value = ms.abstract || "";
-    if ($("writerCiteStyle")) $("writerCiteStyle").value = ms.citation_style || "lishi";
+    if ($("writerCiteStyle")) $("writerCiteStyle").value = ms.citation_style || "auto";
     if ($("writerDocxPreset")) $("writerDocxPreset").value = ms.docx_preset || "lishi_journal";
     populateFontSelects();
     applyTypographyToAllCanvases();
@@ -1538,7 +1538,7 @@
   async function loadMaterials() {
     const targetPid = getEffectiveRepoProjectId();
     if (!targetPid) return;
-    const style = (wState.currentMs && wState.currentMs.citation_style) || "lishi";
+    const style = (wState.currentMs && wState.currentMs.citation_style) || "auto";
     const curMid = (wState.currentMs && wState.currentMs.id) || "";
     const q = wState.repoQuery || "";
     try {
@@ -2284,7 +2284,7 @@
   async function confirmCreateManuscript() {
     const title = ($("writerNewMsTitle") ? $("writerNewMsTitle").value : "").trim() || "未命名论文草稿";
     const author = ($("writerNewMsAuthor") ? $("writerNewMsAuthor").value : "").trim();
-    const style = $("writerNewMsStyle") ? $("writerNewMsStyle").value : "lishi";
+    const style = $("writerNewMsStyle") ? $("writerNewMsStyle").value : "auto";
     const preset = style === "chicago" ? "chicago_en" : "lishi_journal";
     $("writerNewMsModal").classList.add("hidden");
     try {
@@ -2425,7 +2425,7 @@
         body: JSON.stringify({
           doc_id: docId,
           page_number: pageStr,
-          style: wState.currentMs?.citation_style || "lishi",
+          style: wState.currentMs?.citation_style || "auto",
         }),
       });
       wState.editingFnSources.push({
@@ -2473,7 +2473,7 @@
         body: JSON.stringify({
           manual_bib: manualBib,
           page_number: pageStr,
-          style: wState.currentMs?.citation_style || "lishi",
+          style: wState.currentMs?.citation_style || "auto",
         }),
       });
       wState.editingFnSources.push({
@@ -2541,11 +2541,17 @@
       const isSingleLib = !!meta.doc_id && (!meta.sources || meta.sources.length <= 1);
       if (singlePgRow) singlePgRow.classList.toggle("hidden", !isSingleLib);
       if (singlePgInput) singlePgInput.value = meta.page_number || "";
+      const styleOvRow = $("writerFnStyleOverrideRow");
+      const styleOvSel = $("writerFnStyleOverride");
+      if (styleOvRow) styleOvRow.classList.toggle("hidden", !isSingleLib);
+      if (styleOvSel) styleOvSel.value = meta.style_override || "";
       if (titleEl) titleEl.textContent = "编辑脚注（支持自由论述 + 多条文献 / 库外档案）";
       if (ta) ta.value = meta.custom_text || (rendered ? rendered.formatted_text : "");
     } else {
       if (singlePgRow) singlePgRow.classList.add("hidden");
       if (singlePgInput) singlePgInput.value = "";
+      if ($("writerFnStyleOverrideRow")) $("writerFnStyleOverrideRow").classList.add("hidden");
+      if ($("writerFnStyleOverride")) $("writerFnStyleOverride").value = "";
       if (titleEl) titleEl.textContent = "插入自定义 / 复合脚注";
       if (ta) ta.value = "";
     }
@@ -2568,16 +2574,29 @@
       const fid = wState.editingFnId;
       wState.currentMs.footnotes = wState.currentMs.footnotes || {};
       const prev = wState.currentMs.footnotes[fid] || { id: fid };
+      const styleOvRow = $("writerFnStyleOverrideRow");
+      const styleOvVal = styleOvRow && !styleOvRow.classList.contains("hidden")
+        ? ($("writerFnStyleOverride")?.value || "").trim()
+        : null;
+      const prevRendered = (wState.currentMs.rendered_footnotes || []).find((f) => f.id === fid)?.formatted_text;
       const updated = { ...prev, custom_text: val };
+      let autoMetaChanged = false;
       if (singlePgVal !== null && sources.length <= 1) {
         if (singlePgVal !== (prev.page_number || "")) {
           updated.page_number = singlePgVal;
           updated.pdf_page = "";
-          const prevRendered = (wState.currentMs.rendered_footnotes || []).find((f) => f.id === fid)?.formatted_text;
-          if (!prev.custom_text && val === prevRendered) {
-            updated.custom_text = "";
-          }
+          autoMetaChanged = true;
         }
+      }
+      if (styleOvVal !== null && sources.length <= 1) {
+        if (styleOvVal !== (prev.style_override || "")) {
+          if (styleOvVal) updated.style_override = styleOvVal;
+          else delete updated.style_override;
+          autoMetaChanged = true;
+        }
+      }
+      if (autoMetaChanged && !prev.custom_text && val === prevRendered) {
+        updated.custom_text = "";
       }
       if (sources.length > 1 || (sources.length === 1 && sources[0].kind === "manual")) {
         updated.sources = sources;
@@ -2686,7 +2705,7 @@
 
   function _isChicagoWriterStyle() {
     const ms = wState.currentMs;
-    const st = (ms && ms.citation_style) || ($("writerCiteStyle") && $("writerCiteStyle").value) || "lishi";
+    const st = (ms && ms.citation_style) || ($("writerCiteStyle") && $("writerCiteStyle").value) || "auto";
     return String(st).toLowerCase() === "chicago";
   }
 
