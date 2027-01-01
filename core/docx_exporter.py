@@ -4,10 +4,10 @@ DocuLab v4.0 — Zero-Dependency Native Word (.docx) OOXML Exporter.
 Generates 100% standard Microsoft Word (.docx) documents using only Python's
 standard library (zipfile + html.parser + xml.sax.saxutils), including:
   - Native Word bottom-of-page footnotes (word/footnotes.xml) with automatic renumbering
-  - True italics (<w:i/>) for Chicago 17th book/journal titles (*...*)
+  - True italics (<w:i/>) for Chicago 18th book/journal titles (*...*)
   - Academic format presets:
       1. lishi_journal : 《历史研究》 / 国内核心期刊投稿格式
-      2. chicago_en    : Chicago Manual of Style 17th ed. (Notes & Bibliography)
+      2. chicago_en    : Chicago Manual of Style 18th ed. (Notes & Bibliography)
       3. thesis_cn     : 通用学位论文格式（章节自动分页 + 标准标题层级 + 页码）
 """
 
@@ -54,7 +54,7 @@ DOCX_PRESETS: Dict[str, Dict[str, Any]] = {
         "keywords_label": "关键词：",
     },
     "chicago_en": {
-        "label": "Chicago 17th 英文期刊 / 书稿",
+        "label": "Chicago 18th 英文期刊 / 书稿",
         "page_w": 12240,  # US Letter
         "page_h": 15840,
         "margin_top": 1440,
@@ -146,7 +146,7 @@ def _markdown_italics_to_runs(
     font_ascii: str,
     font_east_asia: str,
 ) -> str:
-    """Convert `*Book Title*` markers (used by Chicago 17th formatter) into native OOXML italic runs."""
+    """Convert `*Book Title*` markers (used by Chicago 18th formatter) into native OOXML italic runs."""
     if not text:
         return ""
     runs: List[str] = []

@@ -271,11 +271,11 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         self.assertFalse(self.citation.is_chinese_bib(b_en))
         self.assertEqual(
             self.citation.format_auto_bibliography(b_en),
-            "Böhme, Gernot, and Nico Stehr. *The Knowledge Society: The Growing Impact of Scientific Knowledge on Social Relations*. Boston: D. Reidel Publishing Company, 1986.",
+            "Böhme, Gernot, and Nico Stehr. *The Knowledge Society: The Growing Impact of Scientific Knowledge on Social Relations*. D. Reidel Publishing Company, 1986.",
         )
         self.assertEqual(
             self.citation.format_auto_footnote(b_en, "42"),
-            "Gernot Böhme and Nico Stehr, *The Knowledge Society: The Growing Impact of Scientific Knowledge on Social Relations* (Boston: D. Reidel Publishing Company, 1986), 42.",
+            "Gernot Böhme and Nico Stehr, *The Knowledge Society: The Growing Impact of Scientific Knowledge on Social Relations* (D. Reidel Publishing Company, 1986), 42.",
         )
 
         # Foreign journal article with DOI
@@ -653,8 +653,8 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         self.assertEqual(st, 200)
         r_fns = upd_a["manuscript"]["rendered_footnotes"]
         self.assertEqual(r_fns[0]["cite_form"], "full")
-        self.assertEqual(r_fns[1]["cite_form"], "ibid")
-        self.assertEqual(r_fns[1]["formatted_text"], "Ibid., 55.")
+        self.assertEqual(r_fns[1]["cite_form"], "short")
+        self.assertEqual(r_fns[1]["formatted_text"], "Pomeranz, *The Great Divergence*, 55.")
         self.assertEqual(r_fns[3]["cite_form"], "short")
         self.assertIn("Pomeranz", r_fns[3]["formatted_text"])
         self.assertIn("*The Great Divergence*", r_fns[3]["formatted_text"])
@@ -1363,16 +1363,29 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         }
         fn2 = citation_formatter.format_chicago_footnote(bib2, "42-45")
         b2 = citation_formatter.format_chicago_bibliography(bib2)
+        # CMOS 18th 14.30: Modern book (1990) omits place of publication
         self.assertEqual(
             fn2,
-            "Philip A. Kuhn and John K. Fairbank, *Modern China Studies*, trans. John Smith and Jane Doe (Cambridge, MA: Harvard University Press, 1990), 42–45.",
+            "Philip A. Kuhn and John K. Fairbank, *Modern China Studies*, trans. John Smith and Jane Doe (Harvard University Press, 1990), 42–45.",
         )
         self.assertEqual(
             b2,
-            "Kuhn, Philip A., and John K. Fairbank. *Modern China Studies*. Translated by John Smith and Jane Doe. Cambridge, MA: Harvard University Press, 1990.",
+            "Kuhn, Philip A., and John K. Fairbank. *Modern China Studies*. Translated by John Smith and Jane Doe. Harvard University Press, 1990.",
         )
 
-        # 2. Three authors (book + short note)
+        # Pre-1900 historical book retains place of publication (CMOS 18th 14.30 historical exception)
+        bib_old = {
+            "category": "book",
+            "authors": "Hosea Ballou Morse",
+            "title": "The Trade and Administration of China",
+            "place": "London",
+            "publisher": "Longmans, Green",
+            "year": "1898",
+        }
+        self.assertIn("(London: Longmans, Green, 1898)", citation_formatter.format_chicago_footnote(bib_old, "15"))
+        self.assertIn("London: Longmans, Green, 1898.", citation_formatter.format_chicago_bibliography(bib_old))
+
+        # 2. Three authors (CMOS 18th 13.23: notes & short notes use First et al., bib lists all 3)
         bib3 = {
             "category": "article",
             "authors": "Alice Wang; Bob Chen; Carol Lin",
@@ -1387,30 +1400,35 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         b3 = citation_formatter.format_chicago_bibliography(bib3)
         self.assertEqual(
             fn3,
-            'Alice Wang, Bob Chen, and Carol Lin, "Maritime Networks in Ming Fujian," *Journal of Asian Studies* 78, no. 2 (2019): 310.',
+            'Alice Wang et al., "Maritime Networks in Ming Fujian," *Journal of Asian Studies* 78, no. 2 (2019): 310.',
         )
         self.assertEqual(
             b3,
             'Wang, Alice, Bob Chen, and Carol Lin. "Maritime Networks in Ming Fujian." *Journal of Asian Studies* 78, no. 2 (2019): 301–328.',
         )
-        # Short note for 3-author article: all 3 surnames + American comma inside quotes
+        # Short note for 3-author article: Last et al. + American comma inside quotes
         short3, form3 = manuscripts._format_repeat_footnote(bib3, "315", "chicago", is_consecutive=False, same_page=False)
         self.assertEqual(form3, "short")
-        self.assertEqual(short3, 'Wang, Chen, and Lin, "Maritime Networks in Ming," 315.')
+        self.assertEqual(short3, 'Wang et al., "Maritime Networks in Ming," 315.')
 
-        # 3. Four authors (note uses et al., bib lists all 4, short note uses Last et al.)
-        bib4 = {
+        # 3. Seven authors (CMOS 18th 13.23 / 13.107: bib lists first 3 + et al.; 6 authors listed in full)
+        bib6 = {
             "category": "book",
-            "authors": "Alice Wang, Bob Chen, Carol Lin, David Wu",
-            "title": "Global Trade",
-            "place": "London",
-            "publisher": "Routledge",
-            "year": "2022",
+            "authors": "A One; B Two; C Three; D Four; E Five; F Six",
+            "title": "Six Authors Book",
+            "publisher": "Academic Press",
+            "year": "2023",
         }
-        self.assertTrue(citation_formatter.format_chicago_footnote(bib4, "12").startswith("Alice Wang et al., *Global Trade*"))
-        self.assertTrue(citation_formatter.format_chicago_bibliography(bib4).startswith("Wang, Alice, Bob Chen, Carol Lin, and David Wu."))
-        short4, _ = manuscripts._format_repeat_footnote(bib4, "18", "chicago", is_consecutive=False, same_page=False)
-        self.assertEqual(short4, "Wang et al., *Global Trade*, 18.")
+        self.assertTrue(citation_formatter.format_chicago_bibliography(bib6).startswith("One, A, B Two, C Three, D Four, E Five, and F Six."))
+
+        bib7 = {
+            "category": "book",
+            "authors": "A One; B Two; C Three; D Four; E Five; F Six; G Seven",
+            "title": "Seven Authors Book",
+            "publisher": "Academic Press",
+            "year": "2024",
+        }
+        self.assertTrue(citation_formatter.format_chicago_bibliography(bib7).startswith("One, A, B Two, C Three, et al."))
 
         # 4. Corporate author must NOT be inverted in bibliography
         bib_corp = {
@@ -1421,12 +1439,12 @@ class DocuLabCoreTestSuite(unittest.TestCase):
             "publisher": "World Bank",
             "year": "2024",
         }
-        self.assertTrue(citation_formatter.format_chicago_bibliography(bib_corp).startswith("World Bank. *World Development Report*."))
+        self.assertTrue(citation_formatter.format_chicago_bibliography(bib_corp).startswith("World Bank. *World Development Report*. World Bank, 2024."))
 
-        # 5. Upright Ibid. (CMOS 17th 14.34)
-        ibid_txt, ibid_form = manuscripts._format_repeat_footnote(bib4, "20", "chicago", is_consecutive=True, same_page=False)
-        self.assertEqual(ibid_form, "ibid")
-        self.assertEqual(ibid_txt, "Ibid., 20.")
+        # 5. CMOS 18th 13.34 / 13.37: Consecutive foreign citation uses shortened note instead of Ibid.
+        rep_txt, rep_form = manuscripts._format_repeat_footnote(bib7, "20", "chicago", is_consecutive=True, same_page=False)
+        self.assertEqual(rep_form, "short")
+        self.assertEqual(rep_txt, "One et al., *Seven Authors Book*, 20.")
 
     def test_23_warehouse_grouping_and_dedup(self):
         """v4.1.0-beta.22: Image-archive folder grouping vs PDF doc grouping + note/annotation dedup."""

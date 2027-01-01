@@ -13,7 +13,7 @@ DocuLab/
 │   ├── server.py                # 零依赖本地 HTTP 服务（ThreadingHTTPServer）、安全头、静态资源缓存与 REST API 路由
 │   ├── storage.py               # SQLite 持久化层（WAL 模式、PRAGMA quick_check、无损迁移、五重防丢快照、API Key 脱敏）
 │   ├── llm_client.py            # 多模型统一适配器（OpenAI 兼容 / Gemini / Claude / Ollama / MinerU / PaddleOCR）
-│   ├── citation_formatter.py    # 联网查书目（Crossref / Open Library）与严格 Chicago 17th / 《历史研究》自动语种格式化
+│   ├── citation_formatter.py    # 联网查书目（Crossref / Open Library）与严格 Chicago 18th / 《历史研究》自动语种格式化
 │   ├── obsidian_exporter.py     # Markdown / Obsidian 双向链接与富文本批注无损导出
 │   └── updater.py               # 版本检查、本地目录选择器与跨平台原生工具
 ├── web/
@@ -64,7 +64,7 @@ DocuLab/
 | `GET` / `POST` | `/api/projects` | 列出或新建研究项目 |
 | `POST` / `PUT` | `/api/projects/<pid>/folders` | 新建持久化空分类 / 重命名分类 |
 | `POST` | `/api/projects/<pid>/folders/dissolve` | 安全解散分类（文献移回根目录，不删除文献） |
-| `GET` | `/api/projects/<pid>/bibliography?style=auto\|chicago\|lishi` | 按自动语种、Chicago 17th 或《历史研究》导出项目参考文献表 |
+| `GET` | `/api/projects/<pid>/bibliography?style=auto\|chicago\|lishi` | 按自动语种、Chicago 18th 或《历史研究》导出项目参考文献表 |
 | `GET` / `POST` | `/api/documents` | 获取项目文献列表 / 导入文献 |
 | `GET` / `PUT` / `DELETE` | `/api/documents/<doc_id>` | 读取单篇文献全文、更新内容或 `custom_folder`、删除文献 |
 | `GET` / `POST` | `/api/documents/<doc_id>/annotations` | 读取或创建划词加粗/高亮/批注 |

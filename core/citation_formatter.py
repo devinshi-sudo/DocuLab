@@ -3,7 +3,7 @@ DocuLab v3.2 — Zero-Plugin Academic Bibliography Lookup & Citation Formatter.
 - Free open bibliographic lookup via Crossref (DOI / articles / books) & Open Library (ISBN / books)
 - Deterministic formatting for:
     1. 《历史研究》中文注释体 (lishi): Footnote & Bibliography
-    2. Chicago Manual of Style, 17th Edition (chicago): Notes & Bibliography
+    2. Chicago Manual of Style, 18th Edition (chicago): Notes & Bibliography
 """
 
 import concurrent.futures
@@ -190,7 +190,9 @@ def _split_western_authors(raw: str) -> Tuple[List[str], bool]:
 
 
 def _format_chicago_authors_bib(raw: str) -> str:
-    """Format authors strictly per Chicago Manual of Style 17th ed. (Bibliography, 14.76)."""
+    """Format authors strictly per Chicago Manual of Style 18th ed. (Bibliography, 13.23 / 13.107):
+    Up to 6 authors listed in full; 7+ authors list first 3 followed by ', et al.'.
+    """
     names, is_ed, has_et_al = _split_western_authors_ext(raw)
     if not names:
         return ""
@@ -200,24 +202,26 @@ def _format_chicago_authors_bib(raw: str) -> str:
     ed_suffix = (", eds." if (len(names) > 1 or has_et_al) else ", ed.") if is_ed else ""
     if has_et_al:
         first = _format_name_inverted(names[0])
-        rest = [_format_name_natural(n) for n in names[1:7]]
+        rest = [_format_name_natural(n) for n in names[1:3]]
         return ", ".join([first] + rest) + f", et al.{ed_suffix}"
     if len(names) == 1:
         return _format_name_inverted(names[0]) + ed_suffix
     if len(names) == 2:
         return f"{_format_name_inverted(names[0])}, and {_format_name_natural(names[1])}{ed_suffix}"
-    if len(names) <= 10:
+    if len(names) <= 6:
         first = _format_name_inverted(names[0])
         middle = [_format_name_natural(n) for n in names[1:-1]]
         last = _format_name_natural(names[-1])
         return ", ".join([first] + middle) + f", and {last}{ed_suffix}"
     first = _format_name_inverted(names[0])
-    rest = [_format_name_natural(n) for n in names[1:7]]
+    rest = [_format_name_natural(n) for n in names[1:3]]
     return ", ".join([first] + rest) + f", et al.{ed_suffix}"
 
 
 def _format_chicago_authors_note(raw: str) -> str:
-    """Format authors strictly per Chicago Manual of Style 17th ed. (Notes, 14.76)."""
+    """Format authors strictly per Chicago Manual of Style 18th ed. (Notes, 13.23):
+    1: First Last | 2: First Last and First Last | 3+: First Last et al.
+    """
     names, is_ed, has_et_al = _split_western_authors_ext(raw)
     if not names:
         return ""
@@ -225,18 +229,16 @@ def _format_chicago_authors_note(raw: str) -> str:
         base = "、".join(names)
         return f"{base}编" if is_ed else base
     ed_suffix = (", eds." if (len(names) > 1 or has_et_al) else ", ed.") if is_ed else ""
-    if has_et_al or len(names) >= 4:
+    if has_et_al or len(names) >= 3:
         return f"{_format_name_natural(names[0])} et al.{ed_suffix}"
     if len(names) == 1:
         return _format_name_natural(names[0]) + ed_suffix
-    if len(names) == 2:
-        return f"{_format_name_natural(names[0])} and {_format_name_natural(names[1])}{ed_suffix}"
-    return f"{_format_name_natural(names[0])}, {_format_name_natural(names[1])}, and {_format_name_natural(names[2])}{ed_suffix}"
+    return f"{_format_name_natural(names[0])} and {_format_name_natural(names[1])}{ed_suffix}"
 
 
 def format_chicago_short_authors(raw: str) -> str:
-    """Format authors for Chicago 17th Short Notes (14.30 / 14.76):
-    1: Last | 2: Last and Last | 3: Last, Last, and Last | 4+: Last et al.
+    """Format authors for Chicago 18th Short Notes (13.23 / 13.34):
+    1: Last | 2: Last and Last | 3+: Last et al.
     """
     names, _is_ed, has_et_al = _split_western_authors_ext(raw)
     if not names:
@@ -250,18 +252,25 @@ def format_chicago_short_authors(raw: str) -> str:
         else:
             _g, f, _s = _parse_single_western_name(n)
             surnames.append(f or _clean(n))
-    if has_et_al or len(surnames) >= 4:
+    if has_et_al or len(surnames) >= 3:
         return f"{surnames[0]} et al."
     if len(surnames) == 1:
         return surnames[0]
-    if len(surnames) == 2:
-        return f"{surnames[0]} and {surnames[1]}"
-    return f"{surnames[0]}, {surnames[1]}, and {surnames[2]}"
+    return f"{surnames[0]} and {surnames[1]}"
 
 
 def _flip_chicago_bib_author(authors: str) -> str:
-    """Backward-compatible alias to strict Chicago 17th bibliography author formatter."""
+    """Backward-compatible alias to strict Chicago 18th bibliography author formatter."""
     return _format_chicago_authors_bib(authors)
+
+
+def _is_pre_1900_year(year_str: str) -> bool:
+    """CMOS 18th (14.30): Place of publication is omitted for modern books (1900+),
+    retained for older historical books published before 1900."""
+    m = re.search(r"\b(\d{4})\b", _clean(year_str))
+    if not m:
+        return False
+    return int(m.group(1)) < 1900
 
 
 def _format_doi_url(doi: str) -> str:
@@ -614,7 +623,7 @@ def format_lishi_bibliography(bib: Dict[str, Any]) -> str:
 
 
 def format_chicago_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
-    """Format strictly according to Chicago Manual of Style 17th ed. (Notes & Bibliography — Footnote).
+    """Format strictly according to Chicago Manual of Style 18th ed. (Notes & Bibliography — Footnote).
     Book and journal titles are wrapped in *...* for italics.
     """
     cat = bib.get("category", "book")
@@ -676,10 +685,11 @@ def format_chicago_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
         tr_fmt = _format_chicago_authors_note(translators) or translators
         s += f", trans. {tr_fmt}"
     pub_bits = []
-    if place and publisher:
-        pub_bits.append(f"{place}: {publisher}")
-    elif publisher:
-        pub_bits.append(publisher)
+    if publisher:
+        if place and _is_pre_1900_year(year):
+            pub_bits.append(f"{place}: {publisher}")
+        else:
+            pub_bits.append(publisher)
     elif place:
         pub_bits.append(place)
     if year:
@@ -694,7 +704,7 @@ def format_chicago_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
 
 
 def format_chicago_bibliography(bib: Dict[str, Any]) -> str:
-    """Format strictly according to Chicago Manual of Style 17th ed. (Notes & Bibliography — Bibliography).
+    """Format strictly according to Chicago Manual of Style 18th ed. (Notes & Bibliography — Bibliography).
     Book and journal titles are wrapped in *...* for italics.
     """
     cat = bib.get("category", "book")
@@ -753,10 +763,11 @@ def format_chicago_bibliography(bib: Dict[str, Any]) -> str:
         tr_fmt = (_format_chicago_authors_note(translators) or translators).rstrip(".")
         s += f" Translated by {tr_fmt}."
     pub_bits = []
-    if place and publisher:
-        pub_bits.append(f"{place}: {publisher}")
-    elif publisher:
-        pub_bits.append(publisher)
+    if publisher:
+        if place and _is_pre_1900_year(year):
+            pub_bits.append(f"{place}: {publisher}")
+        else:
+            pub_bits.append(publisher)
     elif place:
         pub_bits.append(place)
     if year:
@@ -769,14 +780,14 @@ def format_chicago_bibliography(bib: Dict[str, Any]) -> str:
 
 
 def format_auto_footnote(bib: Dict[str, Any], page_str: str = "") -> str:
-    """Auto-select 《历史研究》 for Chinese publications and Chicago 17th for foreign-language publications."""
+    """Auto-select 《历史研究》 for Chinese publications and Chicago 18th for foreign-language publications."""
     if is_chinese_bib(bib):
         return format_lishi_footnote(bib, page_str=page_str)
     return format_chicago_footnote(bib, page_str=page_str)
 
 
 def format_auto_bibliography(bib: Dict[str, Any]) -> str:
-    """Auto-select 《历史研究》 for Chinese publications and Chicago 17th for foreign-language publications."""
+    """Auto-select 《历史研究》 for Chinese publications and Chicago 18th for foreign-language publications."""
     if is_chinese_bib(bib):
         return format_lishi_bibliography(bib)
     return format_chicago_bibliography(bib)

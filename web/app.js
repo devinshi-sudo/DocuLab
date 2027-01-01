@@ -6885,9 +6885,9 @@ function initCitationAndBibTools() {
     const isZh = isChineseBibJs(b, bibEditState.docObj);
     const mode = bibEditState.previewMode || "auto";
     const effStyle = mode === "auto" ? (isZh ? "lishi" : "chicago") : mode;
-    const styleLabel = effStyle === "chicago" ? "Chicago 17th" : "《历史研究》";
+    const styleLabel = effStyle === "chicago" ? "Chicago 18th" : "《历史研究》";
     const badgeText = mode === "auto"
-      ? (isZh ? "自动识别：中文文献 → 《历史研究》规范" : "自动识别：外文文献 → Chicago 17th 规范")
+      ? (isZh ? "自动识别：中文文献 → 《历史研究》规范" : "自动识别：外文文献 → Chicago 18th 规范")
       : `当前手动指定：${styleLabel}`;
     const bibMd = formatCitationByStyle(effStyle, "bibliography", b, bibEditState.docObj);
     const fnMd = formatCitationByStyle(effStyle, "footnote", b, bibEditState.docObj, "");
@@ -7106,7 +7106,7 @@ function initCitationAndBibTools() {
       try {
         const res = await api(`/api/projects/${encodeURIComponent(pid)}/bibliography?style=${encodeURIComponent(style)}`);
         await copyCitationRichText(res.text || "");
-        const styleName = style === "chicago" ? "Chicago 17th" : (style === "lishi" ? "《历史研究》" : "自动按语种");
+        const styleName = style === "chicago" ? "Chicago 18th" : (style === "lishi" ? "《历史研究》" : "自动按语种");
         toast(`已按「${styleName}」复制本项目全部参考文献表（共 ${(res.entries || []).length} 条）`, "success");
       } catch (e) {
         toast(`复制参考文献表失败：${e.message}`, "error");

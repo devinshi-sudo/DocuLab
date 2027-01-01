@@ -321,15 +321,11 @@ def _format_repeat_footnote(
     is_zh = (style == "lishi") or (style == "auto" and citation_formatter.is_chinese_bib(bib))
     pg = (page_str or "").strip()
 
-    if is_consecutive:
-        if is_zh:
-            if same_page or not pg:
-                return "同前引。", "ibid"
-            return f"同前引，第{pg}页。", "ibid"
-        else:
-            if same_page or not pg:
-                return "Ibid.", "ibid"
-            return f"Ibid., {pg}.", "ibid"
+    if is_consecutive and is_zh:
+        if same_page or not pg:
+            return "同前引。", "ibid"
+        return f"同前引，第{pg}页。", "ibid"
+    # CMOS 18th (13.34 / 13.37): Shortened notes replace "Ibid." for all repeat foreign citations.
 
     # Non-consecutive repeat -> Short Note
     stitle = _short_title(bib.get("title") or "", is_zh)

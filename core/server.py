@@ -1829,7 +1829,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 if mode == "translate_en":
                     sys_prompt = (
                         "You are an expert academic historian and translator preparing a manuscript for an international peer-reviewed journal "
-                        "(Chicago Manual of Style 17th ed.). Translate the user's Chinese academic paragraph into idiomatic, rigorous, publication-grade "
+                        "(Chicago Manual of Style 18th ed.). Translate the user's Chinese academic paragraph into idiomatic, rigorous, publication-grade "
                         "academic English. STRICTLY adhere to any terminology mappings in the Project Domain Context & Glossary below. "
                         "Preserve all citation markers like [1] in their exact logical positions. Do NOT invent any historical facts or citations. "
                         "Output ONLY the translated English text without commentary."
