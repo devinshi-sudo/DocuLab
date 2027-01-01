@@ -705,14 +705,27 @@ function openModelPicker(kind) {
   panel.style.top = "auto";
 }
 
+function canTranslateLocalOcr() {
+  const trans = state.providers.find(p => p.id === state.settings.translate_provider_id);
+  if (!isProviderReady(trans)) return false;
+  if (state.settings.strict_offline_mode !== "1") return true;
+  try {
+    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(trans.base_url).hostname);
+  } catch (_) { return false; }
+}
+
+window.addEventListener("doculab:offline", ({ detail }) => {
+  state.settings.strict_offline_mode = detail ? "1" : "0";
+  if (state.providers.length) updateSidebarModelStatus();
+});
+
 function updateSidebarModelStatus() {
   renderSidebarModelPicker("ocr");
   renderSidebarModelPicker("trans");
   const local = state.settings.ocr_provider_id === "minicpm";
-  const trans = state.providers.find(p => p.id === state.settings.translate_provider_id);
   const button = $("#btnOcrAndTranslate");
   if (button) {
-    const offline = local && !isProviderReady(trans);
+    const offline = local && !canTranslateLocalOcr();
     button.lastChild.textContent = offline ? "本机识别原文" : "一键识别并翻译";
     button.title = offline ? "使用 MiniCPM 离线识别本页" : "一键识别并对照翻译当前页";
   }
@@ -3600,7 +3613,7 @@ function syncCompletedDocInList(updatedDoc) {
 async function triggerOcr(includeTranslation, opts = {}) {
   if (!state.currentDoc) return toast("请先导入或选择文献", "error");
   if ((opts.providerId || state.settings.ocr_provider_id) === "minicpm" &&
-      !isProviderReady(state.providers.find(p => p.id === state.settings.translate_provider_id))) includeTranslation = false;
+      !canTranslateLocalOcr()) includeTranslation = false;
   const targetDocId = state.currentDoc.id;
   const targetDocTitle = state.currentDoc.title || state.currentDoc.filename || "当前文献";
   if ((state.currentDoc.segments || []).length) {
@@ -6120,9 +6133,25 @@ const WESTERN_PARTICLES_JS = new Set([
 ]);
 const WESTERN_SUFFIXES_JS = new Set(["jr.", "jr", "sr.", "sr", "ii", "iii", "iv", "v", "phd", "md"]);
 
+function normalizeBibLanguageJs(val) {
+  const s = String(val || "").trim().toLowerCase();
+  if (["zh", "cn", "zh-cn", "zh-tw", "chinese", "lishi"].includes(s)) return "zh";
+  if (["en", "foreign", "western", "chicago", "english", "fr", "de", "ja", "ru", "es", "it", "la"].includes(s)) return "en";
+  return "";
+}
+
 function isChineseBibJs(bib, doc = null) {
   const b = normalizeBibJs(bib, doc);
-  return hasCjkText(`${b.title} ${b.journal} ${b.publisher} ${b.author} ${b.archive_info}`);
+  if (b.language === "zh") return true;
+  if (b.language === "en") return false;
+  const titlePub = `${b.title} ${b.publisher} ${b.journal}`;
+  if (/[぀-ヿ]/.test(titlePub)) return false;
+  const sample = `${b.title} ${b.journal} ${b.publisher} ${b.author} ${b.archive_info}`;
+  const cjkCount = (sample.match(/[一-鿿]/g) || []).length;
+  if (cjkCount === 0) return false;
+  const latinCount = (sample.match(/[A-Za-z]/g) || []).length;
+  if (latinCount === 0) return true;
+  return (cjkCount * 2.8) >= latinCount;
 }
 
 function stripEditorRoleJs(raw) {
@@ -6246,7 +6275,13 @@ function splitWesternAuthorsJs(raw) {
   return { names: [cleaned], isEd, hasEtAl };
 }
 
+function isPre1900YearJs(yearStr) {
+  const m = String(yearStr || "").match(/\b(\d{4})\b/);
+  return m ? parseInt(m[1], 10) < 1900 : false;
+}
+
 function formatChicagoAuthorsBibJs(raw) {
+  // CMOS 18th (13.23 / 13.107): up to 6 authors listed in full; 7+ list first 3 + ', et al.'
   const { names, isEd, hasEtAl } = splitWesternAuthorsJs(raw);
   if (!names.length) return "";
   if (hasCjkText(names.join(" "))) {
@@ -6256,7 +6291,7 @@ function formatChicagoAuthorsBibJs(raw) {
   const edSuffix = isEd ? ((names.length > 1 || hasEtAl) ? ", eds." : ", ed.") : "";
   if (hasEtAl) {
     const first = formatNameInvertedJs(names[0]);
-    const rest = names.slice(1, 7).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
+    const rest = names.slice(1, 3).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
     return `${[first, ...rest].join(", ")}, et al.${edSuffix}`;
   }
   if (names.length === 1) return formatNameInvertedJs(names[0]) + edSuffix;
@@ -6264,18 +6299,19 @@ function formatChicagoAuthorsBibJs(raw) {
     const second = isCorporateWesternAuthorJs(names[1]) ? String(names[1]).trim() : formatNameNaturalJs(names[1]);
     return `${formatNameInvertedJs(names[0])}, and ${second}${edSuffix}`;
   }
-  if (names.length <= 10) {
+  if (names.length <= 6) {
     const first = formatNameInvertedJs(names[0]);
     const middle = names.slice(1, -1).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
     const last = isCorporateWesternAuthorJs(names[names.length - 1]) ? String(names[names.length - 1]).trim() : formatNameNaturalJs(names[names.length - 1]);
     return `${[first, ...middle].join(", ")}, and ${last}${edSuffix}`;
   }
   const first = formatNameInvertedJs(names[0]);
-  const rest = names.slice(1, 7).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
+  const rest = names.slice(1, 3).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
   return `${[first, ...rest].join(", ")}, et al.${edSuffix}`;
 }
 
 function formatChicagoAuthorsNoteJs(raw) {
+  // CMOS 18th (13.23): 1-2 authors in full; 3+ authors use First Last et al.
   const { names, isEd, hasEtAl } = splitWesternAuthorsJs(raw);
   if (!names.length) return "";
   if (hasCjkText(names.join(" "))) {
@@ -6284,10 +6320,9 @@ function formatChicagoAuthorsNoteJs(raw) {
   }
   const edSuffix = isEd ? ((names.length > 1 || hasEtAl) ? ", eds." : ", ed.") : "";
   const nat = (n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n));
-  if (hasEtAl || names.length >= 4) return `${nat(names[0])} et al.${edSuffix}`;
+  if (hasEtAl || names.length >= 3) return `${nat(names[0])} et al.${edSuffix}`;
   if (names.length === 1) return nat(names[0]) + edSuffix;
-  if (names.length === 2) return `${nat(names[0])} and ${nat(names[1])}${edSuffix}`;
-  return `${nat(names[0])}, ${nat(names[1])}, and ${nat(names[2])}${edSuffix}`;
+  return `${nat(names[0])} and ${nat(names[1])}${edSuffix}`;
 }
 
 function normalizeEnPageRangeJs(pg) {
@@ -6346,6 +6381,7 @@ function normalizeBibJs(raw, doc = null) {
   const offset = parseInt(d.page_offset, 10);
   return {
     category: cat,
+    language: normalizeBibLanguageJs(d.language || d.citation_lang || d.lang),
     author: String(d.author || d.authors || "").trim(),
     translator: String(d.translator || d.translators || "").trim(),
     title: String(d.title || (doc && doc.title) || "").trim(),
@@ -6472,9 +6508,12 @@ function formatChicagoFootnote(bib, doc, page = "") {
   let s = `${head}*${title}*`;
   if (b.translator) s += `, trans. ${formatChicagoAuthorsNoteJs(b.translator) || b.translator}`;
   const pubBits = [];
-  if (b.place && b.publisher) pubBits.push(`${b.place}: ${b.publisher}`);
-  else if (b.publisher) pubBits.push(b.publisher);
-  else if (b.place) pubBits.push(b.place);
+  if (b.publisher) {
+    if (b.place && isPre1900YearJs(b.year)) pubBits.push(`${b.place}: ${b.publisher}`);
+    else pubBits.push(b.publisher);
+  } else if (b.place) {
+    pubBits.push(b.place);
+  }
   if (b.year) pubBits.push(b.year);
   if (pubBits.length) s += ` (${pubBits.join(", ")})`;
   if (p) s += `, ${normalizeEnPageRangeJs(p)}`;
@@ -6515,9 +6554,12 @@ function formatChicagoBibliography(bib, doc) {
   let s = `${head}${tPart}`;
   if (b.translator) s += ` Translated by ${(formatChicagoAuthorsNoteJs(b.translator) || b.translator).replace(/\.+$/, "")}.`;
   const pubBits = [];
-  if (b.place && b.publisher) pubBits.push(`${b.place}: ${b.publisher}`);
-  else if (b.publisher) pubBits.push(b.publisher);
-  else if (b.place) pubBits.push(b.place);
+  if (b.publisher) {
+    if (b.place && isPre1900YearJs(b.year)) pubBits.push(`${b.place}: ${b.publisher}`);
+    else pubBits.push(b.publisher);
+  } else if (b.place) {
+    pubBits.push(b.place);
+  }
   if (b.year) pubBits.push(b.year);
   if (pubBits.length) s += ` ${pubBits.join(", ")}.`;
   if (doiUrl) s += ` ${doiUrl}.`;
@@ -6996,6 +7038,7 @@ function initCitationAndBibTools() {
     const offset = parseInt($("#bibPageOffset").value, 10);
     return {
       category: $("#bibCategory").value || "archive",
+      language: normalizeBibLanguageJs($("#bibLanguage")?.value || ""),
       author: $("#bibAuthor").value.trim(),
       title: $("#bibTitle").value.trim(),
       translator: $("#bibTranslator").value.trim(),
@@ -7032,10 +7075,14 @@ function initCitationAndBibTools() {
     const isZh = isChineseBibJs(b, bibEditState.docObj);
     const mode = bibEditState.previewMode || "auto";
     const effStyle = mode === "auto" ? (isZh ? "lishi" : "chicago") : mode;
-    const styleLabel = effStyle === "chicago" ? "Chicago 17th" : "《历史研究》";
+    const styleLabel = effStyle === "chicago" ? "Chicago 18th" : "《历史研究》";
     const badgeText = mode === "auto"
-      ? (isZh ? "自动识别：中文文献 → 《历史研究》规范" : "自动识别：外文文献 → Chicago 17th 规范")
-      : `当前手动指定：${styleLabel}`;
+      ? (b.language === "zh"
+          ? "已指定语种：中文文献 → 《历史研究》规范"
+          : (b.language === "en"
+              ? "已指定语种：外文文献 → Chicago 18th 规范"
+              : (isZh ? "自动识别：中文文献 → 《历史研究》规范" : "自动识别：外文文献 → Chicago 18th 规范")))
+      : `当前手动预览：${styleLabel}`;
     const bibMd = formatCitationByStyle(effStyle, "bibliography", b, bibEditState.docObj);
     const fnMd = formatCitationByStyle(effStyle, "footnote", b, bibEditState.docObj, "");
     const previewEl = $("#bibLivePreview");
@@ -7075,6 +7122,7 @@ function initCitationAndBibTools() {
   const fillBibForm = (bib, docObj) => {
     const b = normalizeBibJs(bib, docObj);
     $("#bibCategory").value = b.category;
+    if ($("#bibLanguage")) $("#bibLanguage").value = b.language || "";
     $("#bibAuthor").value = b.author;
     $("#bibTitle").value = b.title;
     $("#bibTranslator").value = b.translator;
@@ -7106,7 +7154,7 @@ function initCitationAndBibTools() {
     bibModal.classList.remove("hidden");
   };
 
-  ["#bibCategory", "#bibAuthor", "#bibTitle", "#bibTranslator", "#bibYear", "#bibPublisher", "#bibPlace", "#bibJournal", "#bibVolume", "#bibIssue", "#bibArchiveInfo", "#bibDoiIsbn", "#bibPageOffset", "#bibBodyStartPdf", "#bibRomanStartPdf", "#bibRomanUpper"].forEach((sel) => {
+  ["#bibCategory", "#bibLanguage", "#bibAuthor", "#bibTitle", "#bibTranslator", "#bibYear", "#bibPublisher", "#bibPlace", "#bibJournal", "#bibVolume", "#bibIssue", "#bibArchiveInfo", "#bibDoiIsbn", "#bibPageOffset", "#bibBodyStartPdf", "#bibRomanStartPdf", "#bibRomanUpper"].forEach((sel) => {
     if ($(sel)) $(sel).addEventListener("input", updateBibLivePreview);
     if ($(sel)) $(sel).addEventListener("change", updateBibLivePreview);
   });
@@ -7253,7 +7301,7 @@ function initCitationAndBibTools() {
       try {
         const res = await api(`/api/projects/${encodeURIComponent(pid)}/bibliography?style=${encodeURIComponent(style)}`);
         await copyCitationRichText(res.text || "");
-        const styleName = style === "chicago" ? "Chicago 17th" : (style === "lishi" ? "《历史研究》" : "自动按语种");
+        const styleName = style === "chicago" ? "Chicago 18th" : (style === "lishi" ? "《历史研究》" : "自动按语种");
         toast(`已按「${styleName}」复制本项目全部参考文献表（共 ${(res.entries || []).length} 条）`, "success");
       } catch (e) {
         toast(`复制参考文献表失败：${e.message}`, "error");
@@ -9516,7 +9564,7 @@ async function openDataDirInOS() {
 async function handleZipUpgradeFile(file) {
   if (!file) return;
   if (!file.name.toLowerCase().endsWith(".zip")) {
-    toast("请选择 .zip 格式的 DocuLab 升级包", "error");
+    toast("请选择 .zip 格式的厦大专用版升级包", "error");
     return;
   }
   const ok = await window.DocuLabDialog.confirm(`确定要使用「${file.name}」进行一键升级吗？\n\n升级前系统会自动备份当前数据库，替换程序文件后自动重启并回到当前阅读位置（您的所有文献与笔记不会受影响）。`);
@@ -9526,9 +9574,14 @@ async function handleZipUpgradeFile(file) {
   if ($("#aboutModal")) $("#aboutModal").classList.add("hidden");
   showLoading("正在校验升级包并自动备份数据库...");
   try {
+    const updHeaders = { "Content-Type": "application/zip" };
+    if (typeof window.getDocuLabExpectedUpdateSha256 === "function") {
+      const sha = window.getDocuLabExpectedUpdateSha256();
+      if (sha) updHeaders["X-DocuLab-SHA256"] = sha;
+    }
     const resp = await fetch("/api/system/update-from-zip", {
       method: "POST",
-      headers: { "Content-Type": "application/zip" },
+      headers: updHeaders,
       body: file,
     });
     const data = await resp.json().catch(() => ({}));
@@ -9546,7 +9599,7 @@ async function handleZipUpgradeFile(file) {
         const hr = await fetch(`/api/health?t=${Date.now()}`, { cache: "no-store" });
         if (hr.ok) {
           const hd = await hr.json().catch(() => ({}));
-          if (hd && hd.app === "DocuLab-XMU") {
+          if (hd && hd.app === "DocuLab-XMU" && hd.version === targetVer) {
             recovered = true;
             break;
           }
@@ -9756,3 +9809,20 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("#btnOnboardingStartFresh")) $("#btnOnboardingStartFresh").addEventListener("click", dismissOnboardingModal);
   if ($("#btnCloseOnboarding")) $("#btnCloseOnboarding").addEventListener("click", dismissOnboardingModal);
 });
+
+window.doculabRefreshAfterBibImport = async function (targetProjectId, isNewProject) {
+  try {
+    await loadProjects();
+    if (targetProjectId) {
+      state.selectedProjectEditId = targetProjectId;
+      if (isNewProject) {
+        state.currentProjectId = targetProjectId;
+      }
+    }
+    renderProjectSelect();
+    if ($("#view-projects") && $("#view-projects").classList.contains("active")) {
+      renderProjectsView();
+    }
+    await loadDocuments();
+  } catch (_) {}
+};
