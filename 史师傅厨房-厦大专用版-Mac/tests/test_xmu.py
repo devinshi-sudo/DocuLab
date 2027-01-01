@@ -201,6 +201,19 @@ class Integration(unittest.TestCase):
         self.assertIn("南强智枢", post(path, text="测试段落")["error"])
         send.assert_called_once()
 
+    @patch("core.xmu.request")
+    def test_strict_offline(self, send):
+        storage.update_settings({"strict_offline_mode": "1"})
+        self.addCleanup(storage.update_settings, {"strict_offline_mode": "0"})
+        self.assertIn("离线", post("providers/fetch-models", provider_id="xmu")["error"])
+        self.assertIn("离线", post("providers/test", provider_id="xmu")["message"])
+        with patch("core.minicpm.request", return_value=dict(text="Archive 1962", device="CPU", reason="")):
+            res = post("ai/ocr", document_id="doc_demo", image_b64="test",
+                       append=True, include_translation=True)
+        self.assertIn("已保存", res["warning"])
+        self.assertEqual(res["document"]["segments"][-1]["original"], "Archive 1962")
+        send.assert_not_called()
+
     def test_no_fallback(self):
         post("providers", id="minicpm", enabled=False)
         with self.assertRaisesRegex(RuntimeError, "MiniCPM"):
