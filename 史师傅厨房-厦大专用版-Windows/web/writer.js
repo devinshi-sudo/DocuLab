@@ -33,6 +33,8 @@
     systemFonts: null,
     activeRepoTab: "materials",
     repoKindFilter: "all",
+    repoProjectScope: "__CURRENT__",
+    allProjects: [],
     expandedRepoGroups: new Set(),
     repoGroupsInitialized: false,
     repoQuery: "",
@@ -450,7 +452,7 @@
     if (!wState.manuscripts.length) {
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "（当前项目暂无论文，点击新建）";
+      opt.textContent = "（尚无论文草稿，点击新建）";
       sel.appendChild(opt);
       return;
     }
@@ -561,7 +563,7 @@
     if ($("writerMetaAuthor")) $("writerMetaAuthor").value = ms.author || "";
     if ($("writerMetaKeywords")) $("writerMetaKeywords").value = ms.keywords || "";
     if ($("writerMetaAbstract")) $("writerMetaAbstract").value = ms.abstract || "";
-    if ($("writerCiteStyle")) $("writerCiteStyle").value = ms.citation_style || "lishi";
+    if ($("writerCiteStyle")) $("writerCiteStyle").value = ms.citation_style || "auto";
     if ($("writerDocxPreset")) $("writerDocxPreset").value = ms.docx_preset || "lishi_journal";
     populateFontSelects();
     applyTypographyToAllCanvases();
@@ -952,7 +954,10 @@
 
         const langBadge = document.createElement("span");
         langBadge.className = "writer-mat-page";
-        langBadge.textContent = p.project_id ? (p.lang === "en" ? "EN · 本项目" : "中 · 本项目") : (p.lang === "en" ? "EN · 全局" : "中 · 全局");
+        const projLabel = p.project_id
+          ? (wState.repoProjectScope === "__ALL__" && p.project_name ? p.project_name : "本项目")
+          : "全局";
+        langBadge.textContent = (p.lang === "en" ? "EN · " : "中 · ") + projLabel;
         head.appendChild(langBadge);
         card.appendChild(head);
 
@@ -1031,6 +1036,13 @@
       docEl.title = item.doc_title || "";
       head.appendChild(docEl);
 
+      if (wState.repoProjectScope === "__ALL__" && item.project_name) {
+        const pBadge = document.createElement("span");
+        pBadge.className = "writer-proj-badge";
+        pBadge.textContent = item.project_name;
+        pBadge.title = `所属项目：${item.project_name}`;
+        head.appendChild(pBadge);
+      }
       if (item.page_number) {
         const pgEl = document.createElement("span");
         pgEl.className = "writer-mat-page";
@@ -1109,7 +1121,7 @@
       if (!items.length) {
         list.innerHTML = wState.uncitedOnly && rawItems.length > 0
           ? '<div class="writer-empty-state">当前分类下的素材均已在本篇论文中引用。</div>'
-          : '<div class="writer-empty-state">当前项目暂无文献书目。</div>';
+          : '<div class="writer-empty-state">当前范围暂无书籍或论文书目（图片档案已自动过滤）。</div>';
         return;
       }
       items.forEach((item) => appendFlatCard(item, "bibliography"));
@@ -1160,6 +1172,7 @@
           key: gKey,
           type: isFolderGroup ? "folder" : "document",
           title: gTitle,
+          projectName: it.project_name || "",
           items: [],
           uncitedCount: 0,
         });
@@ -1209,8 +1222,18 @@
       const titleSpan = document.createElement("span");
       titleSpan.className = "writer-mat-group-title";
       titleSpan.textContent = grp.title;
-      titleSpan.title = grp.title;
+      titleSpan.title = grp.projectName && wState.repoProjectScope === "__ALL__"
+        ? `[${grp.projectName}] ${grp.title}`
+        : grp.title;
       headBtn.appendChild(titleSpan);
+
+      if (wState.repoProjectScope === "__ALL__" && grp.projectName) {
+        const pBadge = document.createElement("span");
+        pBadge.className = "writer-proj-badge";
+        pBadge.textContent = grp.projectName;
+        pBadge.title = `所属项目：${grp.projectName}`;
+        headBtn.appendChild(pBadge);
+      }
 
       const statSpan = document.createElement("span");
       statSpan.className = "writer-mat-group-stat";
@@ -1235,54 +1258,67 @@
         else wState.expandedRepoGroups.delete(grp.key);
       });
 
-      grp.items.forEach((item) => {
+      const BATCH_SIZE = 40;
+      const renderItemRow = (item) => {
+        const isAnn = item.item_type === "annotation";
         const row = document.createElement("div");
-        row.className = "writer-mat-item";
+        row.className = "writer-mat-item " + (isAnn ? "is-annotation" : "is-note");
+        row.tabIndex = 0;
 
+        // Compact single-line muted metadata (no chunky pills, hide meaningless page 1 on image archives)
         const meta = document.createElement("div");
         meta.className = "writer-mat-item-meta";
 
-        const isAnn = item.item_type === "annotation";
-        const kindBadge = document.createElement("span");
-        kindBadge.className = "writer-kind-badge " + (isAnn ? "is-annotation" : "is-note");
-        kindBadge.textContent = isAnn ? "标注批注" : "个人笔记";
-        meta.appendChild(kindBadge);
-
+        const metaParts = [];
         if (grp.type === "folder") {
-          const fname = item.filename || item.doc_title || "";
-          if (fname) {
-            const fileBadge = document.createElement("span");
-            fileBadge.className = "writer-mat-file";
-            fileBadge.textContent = fname;
-            fileBadge.title = fname;
-            meta.appendChild(fileBadge);
+          const rawFname = String(item.filename || item.doc_title || "").replace(/\\/g, "/").trim();
+          const base = rawFname.includes("/") ? rawFname.split("/").filter(Boolean).pop() : rawFname;
+          const cleanName = base ? base.replace(/\.(?:jpe?g|png|webp|gif|bmp|tiff?)$/i, "") : "";
+          if (cleanName) {
+            const fileSpan = document.createElement("span");
+            fileSpan.className = "writer-mat-file-lite";
+            fileSpan.textContent = cleanName;
+            fileSpan.title = rawFname;
+            meta.appendChild(fileSpan);
           }
+          if (item.page_number && Number(item.page_number) > 1) {
+            metaParts.push(`p.${item.page_number}`);
+          }
+        } else {
+          if (item.page_number) metaParts.push(`p.${item.page_number}`);
         }
+        metaParts.push(isAnn ? "批注" : "笔记");
 
-        if (item.page_number) {
-          const pgEl = document.createElement("span");
-          pgEl.className = "writer-mat-page";
-          pgEl.textContent = `第 ${item.page_number} 页`;
-          meta.appendChild(pgEl);
-        }
+        const infoSpan = document.createElement("span");
+        infoSpan.className = "writer-mat-meta-lite";
+        infoSpan.textContent = metaParts.join(" · ");
+        meta.appendChild(infoSpan);
 
-        appendUsageBadges(meta, item);
+        const usageWrap = document.createElement("span");
+        usageWrap.className = "writer-mat-usage-lite";
+        appendUsageBadges(usageWrap, item);
+        if (usageWrap.childNodes.length) meta.appendChild(usageWrap);
+
         row.appendChild(meta);
 
         let quoteText = "";
+        const contentWrap = document.createElement("div");
+        contentWrap.className = "writer-mat-content-click";
+        contentWrap.title = "点击展开 / 收起全文与脚注预览";
+
         if (isAnn) {
           quoteText = item.anchor_text || "";
           if (quoteText) {
             const qDiv = document.createElement("div");
             qDiv.className = "writer-mat-quote";
             qDiv.textContent = quoteText;
-            row.appendChild(qDiv);
+            contentWrap.appendChild(qDiv);
           }
           if (item.comment) {
             const cDiv = document.createElement("div");
             cDiv.className = "writer-mat-comment";
-            cDiv.textContent = `批注：${item.comment}`;
-            row.appendChild(cDiv);
+            cDiv.textContent = item.comment;
+            contentWrap.appendChild(cDiv);
             if (!quoteText) quoteText = item.comment;
           }
         } else {
@@ -1291,14 +1327,20 @@
             const qDiv = document.createElement("div");
             qDiv.className = "writer-mat-quote";
             qDiv.textContent = quoteText;
-            row.appendChild(qDiv);
+            contentWrap.appendChild(qDiv);
           }
         }
+
+        contentWrap.addEventListener("click", () => {
+          row.classList.toggle("is-expanded");
+        });
+        row.appendChild(contentWrap);
 
         if (item.footnote_preview) {
           const cite = document.createElement("div");
           cite.className = "writer-mat-cite";
           cite.innerHTML = renderMarkdownItalicsHtml(item.footnote_preview);
+          row.title = item.footnote_preview.replace(/\*/g, "");
           row.appendChild(cite);
         }
 
@@ -1309,28 +1351,58 @@
           const btnInline = document.createElement("button");
           btnInline.type = "button";
           btnInline.className = "writer-mat-btn";
-          btnInline.textContent = "行内引用 + 脚注";
-          btnInline.addEventListener("click", () => insertMaterialIntoEditor(item, quoteText, "inline"));
+          btnInline.textContent = "行内引";
+          btnInline.title = "插入行内引用并自动挂载脚注";
+          btnInline.addEventListener("click", (e) => {
+            e.stopPropagation();
+            insertMaterialIntoEditor(item, quoteText, "inline");
+          });
           acts.appendChild(btnInline);
 
           const btnBlock = document.createElement("button");
           btnBlock.type = "button";
           btnBlock.className = "writer-mat-btn";
-          btnBlock.textContent = "块级引文 + 脚注";
-          btnBlock.addEventListener("click", () => insertMaterialIntoEditor(item, quoteText, "block"));
+          btnBlock.textContent = "块引";
+          btnBlock.title = "插入独立块级引文并自动挂载脚注";
+          btnBlock.addEventListener("click", (e) => {
+            e.stopPropagation();
+            insertMaterialIntoEditor(item, quoteText, "block");
+          });
           acts.appendChild(btnBlock);
         }
 
         const btnFnOnly = document.createElement("button");
         btnFnOnly.type = "button";
         btnFnOnly.className = "writer-mat-btn";
-        btnFnOnly.textContent = "仅插脚注";
-        btnFnOnly.addEventListener("click", () => insertMaterialIntoEditor(item, "", "footnote_only"));
+        btnFnOnly.textContent = "仅脚注";
+        btnFnOnly.title = "仅在光标处插入规范脚注";
+        btnFnOnly.addEventListener("click", (e) => {
+          e.stopPropagation();
+          insertMaterialIntoEditor(item, "", "footnote_only");
+        });
         acts.appendChild(btnFnOnly);
 
         row.appendChild(acts);
-        bodyEl.appendChild(row);
-      });
+        return row;
+      };
+
+      let renderedCount = 0;
+      const appendBatch = (moreBtn) => {
+        if (moreBtn) moreBtn.remove();
+        const slice = grp.items.slice(renderedCount, renderedCount + BATCH_SIZE);
+        slice.forEach((it) => bodyEl.appendChild(renderItemRow(it)));
+        renderedCount += slice.length;
+        if (renderedCount < grp.items.length) {
+          const rem = grp.items.length - renderedCount;
+          const btnMore = document.createElement("button");
+          btnMore.type = "button";
+          btnMore.className = "writer-mat-load-more";
+          btnMore.textContent = `展开更多（剩余 ${rem} 条）`;
+          btnMore.addEventListener("click", () => appendBatch(btnMore));
+          bodyEl.appendChild(btnMore);
+        }
+      };
+      appendBatch(null);
 
       grpEl.appendChild(headBtn);
       grpEl.appendChild(bodyEl);
@@ -1348,20 +1420,79 @@
     }
   }
   // ---------------- Data Loading & Saving ----------------
+  function getEffectiveRepoProjectId() {
+    const sc = wState.repoProjectScope || "__CURRENT__";
+    if (sc === "__ALL__") return "__ALL__";
+    if (sc === "__CURRENT__") return wState.projectId || "__ALL__";
+    return sc;
+  }
+
+  function renderProjectScopeSelect() {
+    const sel = $("writerRepoProjectScope");
+    if (!sel) return;
+    const projects = Array.isArray(wState.allProjects) ? wState.allProjects : [];
+    const curProj = projects.find((p) => p.id === wState.projectId);
+    const curLabel = curProj ? `当前项目 · ${curProj.name}` : "当前项目";
+    const prevVal = wState.repoProjectScope || "__CURRENT__";
+    sel.innerHTML = "";
+
+    const optCur = document.createElement("option");
+    optCur.value = "__CURRENT__";
+    optCur.textContent = curLabel;
+    sel.appendChild(optCur);
+
+    const optAll = document.createElement("option");
+    optAll.value = "__ALL__";
+    optAll.textContent = "全部项目（跨项目）";
+    sel.appendChild(optAll);
+
+    projects.forEach((p) => {
+      if (!p || !p.id || p.id === wState.projectId) return;
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.name || p.id;
+      sel.appendChild(opt);
+    });
+
+    const validVals = new Set(["__CURRENT__", "__ALL__", ...projects.map((p) => p.id)]);
+    const nextVal = validVals.has(prevVal) ? prevVal : "__CURRENT__";
+    wState.repoProjectScope = nextVal;
+    sel.value = nextVal;
+  }
+
+  async function loadProjectScopeOptions() {
+    try {
+      const data = await apiReq("/api/projects");
+      wState.allProjects = Array.isArray(data.projects) ? data.projects : (Array.isArray(data) ? data : []);
+      renderProjectScopeSelect();
+    } catch (e) {
+      console.error("loadProjectScopeOptions error:", e);
+    }
+  }
+
+  const LAST_MS_STORAGE_KEY = "doculab_last_manuscript_id";
+
   async function loadProjectManuscripts(projectId) {
-    if (!projectId) return;
-    if (wState.projectId !== projectId) {
+    const nextPid = projectId || "";
+    if (nextPid && wState.projectId !== nextPid) {
       wState.expandedRepoGroups.clear();
       wState.repoGroupsInitialized = false;
+      wState.projectId = nextPid;
     }
-    wState.projectId = projectId;
     loadSystemFontsOnce();
+    loadProjectScopeOptions();
     try {
-      const data = await apiReq(`/api/manuscripts?project_id=${encodeURIComponent(projectId)}`);
+      const data = await apiReq("/api/manuscripts?project_id=__ALL__");
       wState.manuscripts = data.manuscripts || [];
       if (wState.manuscripts.length) {
-        const keep = wState.currentMs && wState.manuscripts.some((m) => m.id === wState.currentMs.id);
-        const targetId = keep ? wState.currentMs.id : wState.manuscripts[0].id;
+        const keepCur = wState.currentMs && wState.manuscripts.some((m) => m.id === wState.currentMs.id);
+        const savedLastId = (() => {
+          try { return localStorage.getItem(LAST_MS_STORAGE_KEY) || ""; } catch (_) { return ""; }
+        })();
+        const hasSaved = savedLastId && wState.manuscripts.some((m) => m.id === savedLastId);
+        const targetId = keepCur
+          ? wState.currentMs.id
+          : (hasSaved ? savedLastId : wState.manuscripts[0].id);
         await openManuscript(targetId);
       } else {
         wState.currentMs = null;
@@ -1383,6 +1514,9 @@
     try {
       const data = await apiReq(`/api/manuscripts/${encodeURIComponent(manuscriptId)}`);
       wState.currentMs = data.manuscript;
+      if (wState.currentMs && wState.currentMs.id) {
+        try { localStorage.setItem(LAST_MS_STORAGE_KEY, wState.currentMs.id); } catch (_) {}
+      }
       if (wState.currentMs && wState.currentMs.sections && wState.currentMs.sections.length) {
         const keepSec = wState.currentMs.sections.some((s) => s.id === wState.currentSectionId);
         if (!keepSec) wState.currentSectionId = wState.currentMs.sections[0].id;
@@ -1402,13 +1536,14 @@
   }
 
   async function loadMaterials() {
-    if (!wState.projectId) return;
-    const style = (wState.currentMs && wState.currentMs.citation_style) || "lishi";
+    const targetPid = getEffectiveRepoProjectId();
+    if (!targetPid) return;
+    const style = (wState.currentMs && wState.currentMs.citation_style) || "auto";
     const curMid = (wState.currentMs && wState.currentMs.id) || "";
     const q = wState.repoQuery || "";
     try {
       const data = await apiReq(
-        `/api/projects/${encodeURIComponent(wState.projectId)}/materials?q=${encodeURIComponent(q)}&style=${encodeURIComponent(style)}&manuscript_id=${encodeURIComponent(curMid)}`
+        `/api/projects/${encodeURIComponent(targetPid)}/materials?q=${encodeURIComponent(q)}&style=${encodeURIComponent(style)}&manuscript_id=${encodeURIComponent(curMid)}`
       );
       wState.materials = {
         annotations: data.annotations || [],
@@ -1423,7 +1558,7 @@
   }
 
   async function loadPhrases() {
-    const pid = wState.projectId || "";
+    const pid = getEffectiveRepoProjectId();
     const cat = wState.phraseCategory || "";
     const q = wState.repoQuery || "";
     try {
@@ -2140,10 +2275,6 @@
 
   // ---------------- Standard & Phrase Modals ----------------
   function openNewManuscriptModal() {
-    if (!wState.projectId) {
-      notify("请先在顶部选择一个研究项目");
-      return;
-    }
     if ($("writerNewMsTitle")) $("writerNewMsTitle").value = "";
     if ($("writerNewMsAuthor")) $("writerNewMsAuthor").value = "";
     $("writerNewMsModal").classList.remove("hidden");
@@ -2153,14 +2284,14 @@
   async function confirmCreateManuscript() {
     const title = ($("writerNewMsTitle") ? $("writerNewMsTitle").value : "").trim() || "未命名论文草稿";
     const author = ($("writerNewMsAuthor") ? $("writerNewMsAuthor").value : "").trim();
-    const style = $("writerNewMsStyle") ? $("writerNewMsStyle").value : "lishi";
+    const style = $("writerNewMsStyle") ? $("writerNewMsStyle").value : "auto";
     const preset = style === "chicago" ? "chicago_en" : "lishi_journal";
     $("writerNewMsModal").classList.add("hidden");
     try {
       const data = await apiReq("/api/manuscripts", {
         method: "POST",
         body: JSON.stringify({
-          project_id: wState.projectId,
+          project_id: wState.projectId || "",
           title,
           author,
           citation_style: style,
@@ -2294,7 +2425,7 @@
         body: JSON.stringify({
           doc_id: docId,
           page_number: pageStr,
-          style: wState.currentMs?.citation_style || "lishi",
+          style: wState.currentMs?.citation_style || "auto",
         }),
       });
       wState.editingFnSources.push({
@@ -2342,7 +2473,7 @@
         body: JSON.stringify({
           manual_bib: manualBib,
           page_number: pageStr,
-          style: wState.currentMs?.citation_style || "lishi",
+          style: wState.currentMs?.citation_style || "auto",
         }),
       });
       wState.editingFnSources.push({
@@ -2410,11 +2541,17 @@
       const isSingleLib = !!meta.doc_id && (!meta.sources || meta.sources.length <= 1);
       if (singlePgRow) singlePgRow.classList.toggle("hidden", !isSingleLib);
       if (singlePgInput) singlePgInput.value = meta.page_number || "";
+      const styleOvRow = $("writerFnStyleOverrideRow");
+      const styleOvSel = $("writerFnStyleOverride");
+      if (styleOvRow) styleOvRow.classList.toggle("hidden", !isSingleLib);
+      if (styleOvSel) styleOvSel.value = meta.style_override || "";
       if (titleEl) titleEl.textContent = "编辑脚注（支持自由论述 + 多条文献 / 库外档案）";
       if (ta) ta.value = meta.custom_text || (rendered ? rendered.formatted_text : "");
     } else {
       if (singlePgRow) singlePgRow.classList.add("hidden");
       if (singlePgInput) singlePgInput.value = "";
+      if ($("writerFnStyleOverrideRow")) $("writerFnStyleOverrideRow").classList.add("hidden");
+      if ($("writerFnStyleOverride")) $("writerFnStyleOverride").value = "";
       if (titleEl) titleEl.textContent = "插入自定义 / 复合脚注";
       if (ta) ta.value = "";
     }
@@ -2437,16 +2574,29 @@
       const fid = wState.editingFnId;
       wState.currentMs.footnotes = wState.currentMs.footnotes || {};
       const prev = wState.currentMs.footnotes[fid] || { id: fid };
+      const styleOvRow = $("writerFnStyleOverrideRow");
+      const styleOvVal = styleOvRow && !styleOvRow.classList.contains("hidden")
+        ? ($("writerFnStyleOverride")?.value || "").trim()
+        : null;
+      const prevRendered = (wState.currentMs.rendered_footnotes || []).find((f) => f.id === fid)?.formatted_text;
       const updated = { ...prev, custom_text: val };
+      let autoMetaChanged = false;
       if (singlePgVal !== null && sources.length <= 1) {
         if (singlePgVal !== (prev.page_number || "")) {
           updated.page_number = singlePgVal;
           updated.pdf_page = "";
-          const prevRendered = (wState.currentMs.rendered_footnotes || []).find((f) => f.id === fid)?.formatted_text;
-          if (!prev.custom_text && val === prevRendered) {
-            updated.custom_text = "";
-          }
+          autoMetaChanged = true;
         }
+      }
+      if (styleOvVal !== null && sources.length <= 1) {
+        if (styleOvVal !== (prev.style_override || "")) {
+          if (styleOvVal) updated.style_override = styleOvVal;
+          else delete updated.style_override;
+          autoMetaChanged = true;
+        }
+      }
+      if (autoMetaChanged && !prev.custom_text && val === prevRendered) {
+        updated.custom_text = "";
       }
       if (sources.length > 1 || (sources.length === 1 && sources[0].kind === "manual")) {
         updated.sources = sources;
@@ -2555,7 +2705,7 @@
 
   function _isChicagoWriterStyle() {
     const ms = wState.currentMs;
-    const st = (ms && ms.citation_style) || ($("writerCiteStyle") && $("writerCiteStyle").value) || "lishi";
+    const st = (ms && ms.citation_style) || ($("writerCiteStyle") && $("writerCiteStyle").value) || "auto";
     return String(st).toLowerCase() === "chicago";
   }
 
@@ -3186,6 +3336,14 @@
       });
     });
 
+    $("writerRepoProjectScope")?.addEventListener("change", (e) => {
+      wState.repoProjectScope = e.target.value || "__CURRENT__";
+      wState.expandedRepoGroups.clear();
+      wState.repoGroupsInitialized = false;
+      loadMaterials();
+      loadPhrases();
+    });
+
     let repoSearchTimer = null;
     $("writerRepoSearchInput")?.addEventListener("input", (e) => {
       wState.repoQuery = e.target.value.trim();
@@ -3269,12 +3427,48 @@
     });
   }
 
+  const btnExpandAll = document.getElementById("btnWriterRepoExpandAll");
+  if (btnExpandAll) {
+    btnExpandAll.addEventListener("click", () => {
+      const allGroups = document.querySelectorAll("#writerRepoList .writer-mat-group");
+      const anyClosed = Array.from(allGroups).some((g) => !g.classList.contains("expanded"));
+      allGroups.forEach((g) => {
+        const body = g.querySelector(".writer-mat-group-body");
+        const head = g.querySelector(".writer-mat-group-head");
+        const chev = g.querySelector(".writer-mat-group-chev");
+        if (!body || !head) return;
+        g.classList.toggle("expanded", anyClosed);
+        body.classList.toggle("hidden", !anyClosed);
+        if (chev) chev.textContent = anyClosed ? "▾" : "▸";
+        head.setAttribute("aria-expanded", anyClosed ? "true" : "false");
+      });
+      btnExpandAll.textContent = anyClosed ? "全部收起" : "全部展开";
+    });
+  }
+
+  window.DocuLabWriterBridge = {
+    getContext() {
+      const ms = wState.currentMs;
+      const secs = (ms && ms.sections) || [];
+      const activeSec = secs.find((s) => s.id === wState.currentSectionId) || secs[0] || null;
+      return {
+        manuscriptId: ms ? ms.id : "",
+        sectionId: activeSec ? activeSec.id : "",
+        sectionTitle: activeSec ? activeSec.title : "",
+      };
+    },
+    flushSave,
+    async reloadManuscript() {
+      if (wState.currentMs && wState.currentMs.id) {
+        await openManuscript(wState.currentMs.id);
+      }
+    },
+  };
+
   window.DocuLabWriter = {
     onViewActivated(projectId) {
       bindEvents();
-      if (projectId) {
-        loadProjectManuscripts(projectId);
-      }
+      loadProjectManuscripts(projectId || "");
     },
     flushSave,
     saveQuickPhrase(text, projectId, sourceDocId) {
