@@ -15,8 +15,8 @@ import time
 import urllib.request
 import webbrowser
 
-from core import storage
-from core.server import APP_VERSION, create_server
+from core import logging_utils, storage
+from core.server import APP_VERSION, RUNTIME_FINGERPRINT, create_server
 
 _SAFARI_FOCUS_SCRIPT = 'on run argv\n    set p1 to item 1 of argv\n    set p2 to item 2 of argv\n    if application "Safari" is running then\n        tell application "Safari"\n            repeat with w in windows\n                repeat with t in tabs of w\n                    set u to URL of t\n                    if u is not missing value and ((u starts with p1) or (u starts with p2)) then\n                        try\n                            set miniaturized of w to false\n                        end try\n                        try\n                            set visible of w to true\n                        end try\n                        set current tab of w to t\n                        set index of w to 1\n                        activate\n                        return "FOUND:Safari"\n                    end if\n                end repeat\n            end repeat\n        end tell\n    end if\n    return "NOT_FOUND"\nend run'
 _CHROMIUM_FOCUS_TEMPLATE = 'on run argv\n    set p1 to item 1 of argv\n    set p2 to item 2 of argv\n    if application "__APP__" is running then\n        tell application "__APP__"\n            repeat with w in windows\n                set tIdx to 0\n                repeat with t in tabs of w\n                    set tIdx to tIdx + 1\n                    set u to URL of t\n                    if u is not missing value and ((u starts with p1) or (u starts with p2)) then\n                        try\n                            set visible of w to true\n                        end try\n                        set active tab index of w to tIdx\n                        set index of w to 1\n                        try\n                            reopen\n                        end try\n                        activate\n                        return "FOUND:__APP__"\n                    end if\n                end repeat\n            end repeat\n        end tell\n    end if\n    return "NOT_FOUND"\nend run'
@@ -114,25 +114,20 @@ def _create_server_with_fallback(host: str, preferred: int):
 
 
 def _setup_frozen_logging() -> None:
-    """In PyInstaller windowed/noconsole apps, stdout/stderr may be None; redirect to DATA_DIR/app.log."""
-    if sys.stdout is not None and sys.stderr is not None:
-        return
+    """Configure rotating file logging (2 MB x 3) and redirect stdio in windowed builds."""
+    need_redirect = sys.stdout is None or sys.stderr is None
     try:
-        storage.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        log_fp = open(storage.DATA_DIR / "app.log", "a", encoding="utf-8", buffering=1)
-        if sys.stdout is None:
-            sys.stdout = log_fp
-        if sys.stderr is None:
-            sys.stderr = log_fp
+        logging_utils.setup_rotating_logging(storage.DATA_DIR, redirect_stdio=need_redirect)
     except Exception:
-        try:
-            devnull = open(os.devnull, "w", encoding="utf-8")
-            if sys.stdout is None:
-                sys.stdout = devnull
-            if sys.stderr is None:
-                sys.stderr = devnull
-        except Exception:
-            pass
+        if need_redirect:
+            try:
+                devnull = open(os.devnull, "w", encoding="utf-8")
+                if sys.stdout is None:
+                    sys.stdout = devnull
+                if sys.stderr is None:
+                    sys.stderr = devnull
+            except Exception:
+                pass
 
 
 def main() -> None:
@@ -151,8 +146,11 @@ def main() -> None:
     existing = _check_existing(args.host, args.port)
     if existing and existing.get("app") == "DocuLab-XMU":
         base_url = f"http://{args.host}:{args.port}"
-        if existing.get("version") == APP_VERSION:
-            if not existing.get("active", True):
+        same_version = existing.get("version") == APP_VERSION
+        existing_fp = str(existing.get("build_fingerprint") or "").strip()
+        same_fp = bool(existing_fp) and (existing_fp == RUNTIME_FINGERPRINT)
+        if same_version and same_fp:
+            if not existing.get("active", existing.get("service_active", True)):
                 _post_json(f"{base_url}/api/service/start")
             print(f"[厦大专用版] 服务已在运行: {base_url}", flush=True)
             if not args.no_browser:
@@ -161,7 +159,13 @@ def main() -> None:
                 else:
                     webbrowser.open(base_url, new=2)
             return
-        print(f"[厦大专用版] 检测到旧版服务 v{existing.get('version')}，正在平滑切换至 v{APP_VERSION}...", flush=True)
+        if same_version:
+            print(
+                f"[厦大专用版] 检测到同版本 v{APP_VERSION} 的不同目录或旧构建（指纹 {existing_fp or '无'} → {RUNTIME_FINGERPRINT}），正在平滑重启...",
+                flush=True,
+            )
+        else:
+            print(f"[厦大专用版] 检测到旧版服务 v{existing.get('version')}，正在平滑切换至 v{APP_VERSION}...", flush=True)
         _post_json(f"{base_url}/api/shutdown")
         deadline = time.time() + 3.5
         while time.time() < deadline:
@@ -207,6 +211,10 @@ def main() -> None:
         return
 
     httpd, port = _create_server_with_fallback(args.host, args.port)
+    try:
+        storage.ensure_daily_cold_backup()
+    except Exception:
+        pass
     url = f"http://{args.host}:{port}"
     if not args.no_browser and storage.needs_model_setup():
         print("请在浏览器中选择 OCR 引擎和翻译与研读模型，可同时绑定厦门大学 API Key。", flush=True)
