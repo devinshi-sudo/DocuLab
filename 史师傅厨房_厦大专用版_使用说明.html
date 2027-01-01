@@ -50,7 +50,7 @@ details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointe
 </svg>史师傅厨房<small>厦大专用版</small></a>
 <div class="tools"><a href="#contents">目录</a><button id="print" type="button">打印 / 存为 PDF</button></div></div></header>
 <div class="wrap layout">
-<aside id="contents"><h2>使用说明　/　目录</h2><nav aria-label="章节目录"><a href="#start"><span>01</span>解压与启动</a><a href="#setup"><span>02</span>首次选择模型</a><a href="#campus"><span>03</span>绑定厦大密钥</a><a href="#device"><span>04</span>本机 OCR 与 GPU</a><a href="#first"><span>05</span>单页识别与研读</a><a href="#batch"><span>06</span>批量处理</a><a href="#proof"><span>07</span>核校、批注与引用</a><a href="#project"><span>08</span>项目书库与记忆</a><a href="#export"><span>09</span>论文写作与导出</a><a href="#backup"><span>10</span>备份与迁移</a><a href="#faq"><span>11</span>常见问题与快捷键</a></nav><p>DocuLab 4.0.0-XMU.1<br>macOS · Windows x64<br>2026 年 12 月 27 日</p></aside>
+<aside id="contents"><h2>使用说明　/　目录</h2><nav aria-label="章节目录"><a href="#start"><span>01</span>解压与启动</a><a href="#setup"><span>02</span>首次选择模型</a><a href="#campus"><span>03</span>绑定厦大密钥</a><a href="#device"><span>04</span>本机 OCR 与 GPU</a><a href="#first"><span>05</span>单页识别与研读</a><a href="#batch"><span>06</span>批量处理</a><a href="#proof"><span>07</span>核校、批注与引用</a><a href="#project"><span>08</span>项目书库与记忆</a><a href="#export"><span>09</span>论文写作与导出</a><a href="#backup"><span>10</span>备份与迁移</a><a href="#faq"><span>11</span>常见问题与快捷键</a></nav><p>DocuLab 4.1.0-XMU.1<br>macOS · Windows x64<br>2027 年 1 月 1 日</p></aside>
 <main>
 <div class="hero">
 <svg viewBox="0 0 250 260" fill="none" stroke="#c8e7f6" stroke-width="1.4" aria-hidden="true"><g transform="rotate(14 125 130)"><rect x="36" y="20" width="168" height="212" rx="3"/><path d="M46 20V8h173v211h-15M54 42h98m-98 8h65m-65 29h130m-130 10h118m-118 10h130m-130 10h81m-81 23h130m-130 10h103m-103 10h85m-85 10h130m-130 10h95m-95 10h58m-58 26h36"/><circle cx="166" cy="188" r="26"/><circle cx="166" cy="188" r="21"/><path d="M155 188h22m-11-11v22"/></g></svg>
@@ -106,6 +106,7 @@ details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointe
 <div class="warn"><b>处理未公开档案前</b>，请确认馆方授权和资料使用要求。MiniCPM 仅识别时在本机处理图像。调用远程翻译或问答时，所选服务会收到相关文字、问题和上下文。改用远程图像模型时还可能发送原图或局部图像。</div>
 </section>
 <section id="device"><h2><span class="num">04</span>MiniCPM 与 GPU 加速</h2>
+<p>处理需要留在本机的档案时，可先打开左侧「严格离线模式」。已配好的 MiniCPM 可以继续识别，南强智枢、在线翻译和联网查书目会暂停。Windows 首次使用如果还缺推理组件，请先在联网时装好，或使用带 CPU 组件的离线包。</p>
 <p class="path">平台设置 → 模型服务 → MiniCPM-OCR · 本机</p>
 <p>在「本机识别设备」中选择模式，点「测试本机识别并保存」。软件会加载模型并识别内置样图。看到测试通过后，查看结果中的<strong>实际设备、用时和识别文字</strong>，再确认模型旁显示「默认识别」。若没有，点「设为识别」。</p>
 <table class="os"><thead><tr><th>选择</th><th>Mac · Apple 芯片</th><th>Windows · x64</th></tr></thead><tbody>
@@ -159,9 +160,10 @@ details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointe
 <div class="example"><b>页码偏移计算</b><p>偏移量 = 原书印刷页码 − PDF 页码。例如，PDF 第 13 页对应原书第 1 页，应填 <strong>−12</strong>。</p>
 <div class="calc"><label>PDF 第<input type="number" id="pdfNo" min="1" step="1" value="13" aria-label="PDF 页码"></label><label>印刷第<input type="number" id="bookNo" min="1" step="1" value="1" aria-label="原书印刷页码"></label><output for="pdfNo bookNo" id="diff" aria-live="polite">应填 −12</output></div>
 <p class="minor">若有缺页、另编页码或罗马数字前言，单一偏移量可能不适用。引用时逐条核对。</p></div>
-<p>选中文字点「引用」，按《历史研究》或 Chicago 17th 格式生成脚注。复制前核对「引用页码」、书目信息和引文。档案没有连续印刷页码时，按馆藏规范补充全宗、盒夹号或文件编号。</p>
+<p>选中文字点「引用」，按《历史研究》或 Chicago 18th 格式生成脚注。复制前核对「引用页码」、书目信息和引文。档案没有连续印刷页码时，按馆藏规范补充全宗、盒夹号或文件编号。</p>
 </section>
 <section id="project"><h2><span class="num">08</span>项目书库与课题记忆</h2>
+<p>已有书目时，点「导入外部书库」，选择本机 Zotero 收藏夹，或导入 EndNote、RIS、BibTeX 文件。预览后选定目标项目，再确认导入。默认只导入题录，勾选关联 PDF 后才会把本机原文复制进书库。</p>
 <p>同一机构的译名在不同文献间容易变化。把核定的译名放在项目中，后续翻译和研读就能参考同一份记录。</p>
 <ol><li>打开「项目书库」，在「领域记忆与校勘译风指令」中写明研究时期、材料来源、译名惯例和存疑处的处理方式。MiniCPM 本机识别只负责转写文字。</li>
 <li>点「添加术语」，填写原文、标准译名和备注。阅读时也可划词「存为术语」。使用「AI 提取候选术语」后，先审查再加入，最后点「保存项目记忆」。</li>
@@ -172,8 +174,9 @@ details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointe
 <section id="export"><h2><span class="num">09</span>论文写作、导出与知识同步</h2>
 <h3>从史料笔记写到 Word 文稿</h3>
 <ol><li>选中研究项目，在「文献研读」中高亮一句原文或填写个人笔记。打开左侧「论文写作」，点「新建论文」，填写题名，选择引注格式。</li>
-<li>在左侧大纲选择章节，把光标放在正文中。展开右侧「史料仓库」，按书、文章或图片文件夹找到刚才的记录，核对原文和出处后插入。需要引用多份材料时，可在同一条脚注下增添来源。</li>
+<li>在左侧大纲选择章节，把光标放在正文中。展开右侧「史料仓库」，在「史料范围」选择当前项目、全部项目或其他指定项目，按书、文章或图片文件夹找到需要的记录，核对原文和出处后插入。需要引用多份材料时，可在同一条脚注下增添来源。</li>
 <li>用「引文溯源」回看原页。录入书目和校准页码后再核对脚注。正文中可以插入三线表和插图，增删后编号会自动调整。</li>
+<li>改写章节前，点「版本历史」并保存里程碑快照，之后可逐段比较或恢复。投稿前打开「引文核对表」，逐条检查脚注、写下备注，也能导出核对表。</li>
 <li>点「导出 Word (.docx)」，打开文稿检查脚注、图表、页码和参考文献。Word 文件用于后续编辑，保存完整论文和项目材料还需备份数据库与原件。</li></ol>
 <p class="minor">写作区的 AI 润色和英译沿用翻译与研读模型。使用远程模型时，所选文字、项目背景和术语表等信息会发送给相应服务。请先核对材料的使用权限。</p>
 <h3>导出研读材料</h3>
@@ -196,12 +199,14 @@ details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointe
 <div class="warn"><b>保护个人密钥。</b> 厦大密钥单独保存在配置目录下的明文文件 <code>xmu.key</code> 中，界面只显示掩码。整库备份不包含这个文件，但可能含有其他服务商的配置和个人资料。分发软件时请使用原始分享包，勿发送个人目录或数据库。</div>
 <h3>做一次能恢复原件的备份</h3>
 <p>点左下角的下载图标「一键备份本地数据库 (.zip)」。弹窗中点<strong>「确定」</strong>会打包数据库和已导入的扫描件。点<strong>「取消」</strong>也会下载备份，但只包含数据库。换电脑前请选「确定」，解压检查 <code>data/doculab.db</code> 及原件所在的 <code>data/uploads</code>。</p>
+<p>新版每天首次启动时自动备份数据库。「平台设置 → 常规与升级」中可手动创建或恢复快照，也可导出加密备份 <code>.dlbak</code> 或不含密钥的研究数据 JSON。这里导出的加密备份只含数据库。要保留扫描件，请另外做一次完整 ZIP 备份。</p>
 <h3>按目的选择操作</h3>
 <ul><li><b>更换存储盘。</b>先备份，点「更改目录（换盘 / 迁移）」。选择空目录，程序会把现有库迁过去。若目标已有数据库，会接入该库。</li>
 <li><b>换电脑或从完整备份恢复。</b>在新电脑解压对应平台的厦大版。将完整备份解压到长期保存的位置，用「更改目录」选中直接包含 <code>doculab.db</code> 的 <code>data</code> 文件夹。核对文献数、原图和笔记，再单独绑定厦大密钥。</li>
 <li><b>从原版复制资料。</b>退出原版，把原版数据目录完整复制一份，给副本换一个独立名称，再在厦大版中用「更改目录」选择副本。不要让两个版本同时写入同一份数据库。</li>
 <li><b>导入 3.6.0 旧版。</b>先做完整备份，再点「导入旧版数据 (3.6.0)」，选旧版文件夹或其中的 <code>data</code>。这会用旧库替换当前数据库，两个项目库不会自动合并。</li></ul>
-<p><strong>更新厦大版</strong>时，先完整备份并退出，Mac 用户解压新版 App ZIP 后替换原应用。Windows 用户如已安装，请先将 <code>%LOCALAPPDATA%\Programs\DocuLab-XMU</code> 改名留存，再运行新版 Setup.exe。便携版解压到新目录即可。重启后核对文献、批注和模型设置。请勿用原版安装包或上游升级 ZIP 覆盖厦大版，以免丢失专用功能。</p>
+<p><strong>从 4.0.0-XMU.1 增量升级。</strong>先做完整备份。进入「平台设置 → 常规与升级」，点「导入升级包 (.zip)」，选择同一系统的厦大版增量 ZIP。无需解压。重启后确认左侧显示「厦大专用版 4.1.0」。</p>
+<p><strong>使用完整安装包更新。</strong>先完整备份并退出。Mac 用户解压新版 App ZIP 后替换原应用。Windows 用户如已安装，请先将 <code>%LOCALAPPDATA%\Programs\DocuLab-XMU</code> 改名留存，再运行新版 Setup.exe。便携版解压到新目录即可。重启后核对文献、批注和模型设置。请勿用原版安装包或上游升级 ZIP 覆盖厦大版，以免丢失专用功能。</p>
 </section>
 <section id="faq"><h2><span class="num">11</span>常见问题与快捷键</h2>
 <details open><summary>为什么没有出现首次设置窗口？</summary><p>已绑定厦大密钥，或已保存过两项模型选择，启动时就会跳过。进入「平台设置 → 模型服务」改选模型，点「设为识别」或「设为翻译」。也可以使用左下角的模型快捷选择器。</p></details>
@@ -222,8 +227,8 @@ details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointe
 </tbody></table>
 <p class="minor">要检索全部文献，打开「项目书库」并选「搜全部项目」。本说明页可用浏览器自带的查找功能搜索关键词。</p>
 </section>
-<footer><div><p><strong>史师傅厨房 · 厦大专用版</strong>　4.0.0-XMU.1</p>
-<p>依据 Devin Shi 开发的 DocuLab v4.0.0《安装与使用说明书》、原版 README 及厦大版程序整理。界面与功能以本版为准。2026 年 12 月 27 日。</p>
+<footer><div><p><strong>史师傅厨房 · 厦大专用版</strong>　4.1.0-XMU.1</p>
+<p>依据 Devin Shi 开发的 DocuLab v4.1.0《安装与使用说明书》、原版 README 及厦大版程序整理。界面与功能以本版为准。2027 年 1 月 1 日。</p>
 <p>AI 识别与翻译结果仅供研究辅助。用于发表前，请逐条对照原件、影印本或权威版本。</p></div><a href="#top">回到顶部 ↑</a></footer>
 </article></main></div>
 <script>
