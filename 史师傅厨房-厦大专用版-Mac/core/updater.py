@@ -3,6 +3,7 @@ DocuLab v3.7 — Cross-Platform Storage Utilities & One-Click ZIP Self-Updater (
 Zero third-party dependencies.
 """
 
+import hashlib
 import io
 import os
 import re
@@ -208,9 +209,83 @@ def _detect_zip_root(names: list) -> Optional[str]:
     return None
 
 
-def prepare_and_launch_zip_update(zip_bytes: bytes, current_version: str, current_port: int) -> Dict[str, Any]:
+def compute_sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest().lower()
+
+
+def backup_current_code(current_version: str) -> Optional[Path]:
+    """Archive current DocuLab.py, core/, and web/ before hot-update so rollback is always possible."""
+    if storage.IS_FROZEN:
+        return None
+    backups_dir = storage.DATA_DIR / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    safe_ver = re.sub(r"[^0-9A-Za-z._-]+", "_", str(current_version or "unknown"))
+    out_zip = backups_dir / f"code_backup_v{safe_ver}_{ts}.zip"
+    base = storage.BASE_DIR
+    targets = [base / "DocuLab.py", base / "core", base / "web"]
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for item in targets:
+            if not item.exists():
+                continue
+            if item.is_file():
+                zf.write(item, item.relative_to(base).as_posix())
+            else:
+                for sub in sorted(item.rglob("*")):
+                    if sub.is_dir() or "__pycache__" in sub.parts or sub.name == ".DS_Store" or sub.suffix == ".pyc":
+                        continue
+                    zf.write(sub, sub.relative_to(base).as_posix())
+    try:
+        zips = sorted(backups_dir.glob("code_backup_*.zip"), key=lambda x: x.stat().st_mtime, reverse=True)
+        for old in zips[5:]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return out_zip
+
+
+def rollback_latest_code_backup() -> Dict[str, Any]:
+    """Restore the most recent code_backup_*.zip into BASE_DIR."""
+    if storage.IS_FROZEN:
+        raise ValueError("当前为独立安装包版本，不支持源码热回滚，请直接重新安装旧版 .dmg / .exe。")
+    backups_dir = storage.DATA_DIR / "backups"
+    candidates = sorted(backups_dir.glob("code_backup_*.zip"), key=lambda x: x.stat().st_mtime, reverse=True) if backups_dir.is_dir() else []
+    if not candidates:
+        raise ValueError("未找到可用的源码回滚备份包（仅在执行过 ZIP 热更新后才会生成）。")
+    latest = candidates[0]
+    restored = 0
+    with zipfile.ZipFile(latest, "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            rel = info.filename.replace("\\", "/")
+            if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+                continue
+            if not (rel == "DocuLab.py" or rel.startswith("core/") or rel.startswith("web/")):
+                continue
+            dest = storage.BASE_DIR / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(zf.read(info))
+            restored += 1
+    return {
+        "ok": True,
+        "backup_used": latest.name,
+        "restored_files": restored,
+        "message": f"已从 {latest.name} 恢复 {restored} 个核心文件，重启 DocuLab 后即可生效。",
+    }
+
+
+def prepare_and_launch_zip_update(zip_bytes: bytes, current_version: str, current_port: int, expected_sha256: str = "") -> Dict[str, Any]:
     if not zip_bytes or len(zip_bytes) < 1024:
         raise ValueError("上传的压缩包为空或过小，请选择完整的 DocuLab 升级包 (.zip)")
+
+    actual_sha256 = compute_sha256_bytes(zip_bytes)
+    want_sha = (expected_sha256 or "").strip().lower()
+    if want_sha:
+        if not re.fullmatch(r"[0-9a-f]{64}", want_sha):
+            raise ValueError("填写的 SHA256 校验码格式无效（应为 64 位十六进制字符）")
+        if actual_sha256 != want_sha:
+            raise ValueError(f"升级包 SHA256 校验不通过！实际值：{actual_sha256[:16]}...，请确认压缩包来源与完整性。")
 
     try:
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes), "r")
@@ -236,6 +311,7 @@ def prepare_and_launch_zip_update(zip_bytes: bytes, current_version: str, curren
 
         # 1. Create automatic SQLite safety backup before touching any files
         backup_path = storage.create_db_snapshot(f"pre_update_v{current_version}")
+        code_backup_path = backup_current_code(current_version)
 
         # 2. Unpack cleanly into staging folder inside DATA_DIR
         staging_dir = storage.DATA_DIR / "_update_staging"
@@ -291,5 +367,7 @@ def prepare_and_launch_zip_update(zip_bytes: bytes, current_version: str, curren
         "target_version": target_version,
         "extracted_files": extracted_count,
         "backup_path": str(backup_path) if backup_path else "",
+        "code_backup_path": str(code_backup_path) if code_backup_path else "",
+        "sha256": actual_sha256,
         "message": f"已完成自动备份，正在升级至 v{target_version} 并重启服务...",
     }
