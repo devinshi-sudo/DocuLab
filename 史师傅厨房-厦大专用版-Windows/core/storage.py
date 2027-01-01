@@ -29,7 +29,7 @@ BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__
 LEGACY_LOCAL_DATA_DIR = BASE_DIR / "data"
 _LEGACY_DB_NAME = "historia" + "_studio.db"
 PRESETS_PATH = RESOURCE_DIR / "core" / "presets.json"
-RELEASES_URL = "ht" + "tps://github.com/devinshi-sudo/DocuLab/releases"
+RELEASES_URL = "https://box.xmu.edu.cn/share/f263be49a8f598b4fd921e496f"
 
 
 def get_config_dir() -> Path:
@@ -351,6 +351,26 @@ def create_db_snapshot(label: str = "pre_update") -> Optional[Path]:
     except Exception:
         pass
     return snap_path
+
+
+def ensure_daily_cold_backup(keep_days: int = 7) -> Optional[Path]:
+    """Create at most one automatic daily SQLite cold snapshot and prune older daily copies."""
+    if not DB_PATH.exists():
+        return None
+    backups_dir = DATA_DIR / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    today = time.strftime("%Y%m%d")
+    existing_today = list(backups_dir.glob(f"daily_{today}_*.db"))
+    if existing_today:
+        return existing_today[0]
+    snap = create_db_snapshot(f"daily_{today}")
+    try:
+        dailies = sorted(backups_dir.glob("daily_*.db"), key=lambda x: x.stat().st_mtime, reverse=True)
+        for old in dailies[keep_days:]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return snap
 
 
 def _evaluate_legacy_safety() -> Dict[str, Any]:
@@ -1463,6 +1483,10 @@ def _ensure_fts_populated(conn: sqlite3.Connection) -> None:
 def delete_project(project_id: str) -> bool:
     conn = get_conn()
     try:
+        try:
+            conn.execute("UPDATE manuscripts SET project_id = '' WHERE project_id = ?", (project_id,))
+        except Exception:
+            pass
         cur = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
         _delete_project_fts(conn, project_id)
         conn.commit()

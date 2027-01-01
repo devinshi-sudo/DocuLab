@@ -63,7 +63,7 @@ def ready(folder):
                (".ready", "torch/__init__.py", "transformers/__init__.py", "PIL/__init__.py"))
 
 
-def prepare(mode):
+def prepare(mode, *, offline=False):
     if mode not in ("auto", "cpu", "cuda"):
         raise ValueError("识别设备无效")
     flavor = "cuda" if mode == "cuda" or (mode == "auto" and ready(location("cuda"))) else "cpu"
@@ -75,6 +75,8 @@ def prepare(mode):
     with tempfile.TemporaryDirectory(dir=CACHE, prefix="tmp-", ignore_cleanup_errors=True) as tmp:
         local = WHEELS / flavor
         if not local.is_dir():
+            if offline:
+                raise RuntimeError("严格离线模式下无法下载 MiniCPM 组件。请使用离线组件包，或关闭离线模式后再安装。")
             local = Path(tmp) / "w"
             local.mkdir()
             download(local, flavor)

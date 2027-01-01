@@ -184,19 +184,18 @@ def init_manuscript_tables(conn: Optional[sqlite3.Connection] = None) -> None:
             """
             CREATE TABLE IF NOT EXISTS manuscripts (
                 id TEXT PRIMARY KEY,
-                project_id TEXT NOT NULL,
+                project_id TEXT NOT NULL DEFAULT '',
                 title TEXT NOT NULL,
                 subtitle TEXT NOT NULL DEFAULT '',
                 author TEXT NOT NULL DEFAULT '',
                 abstract TEXT NOT NULL DEFAULT '',
                 keywords TEXT NOT NULL DEFAULT '',
-                citation_style TEXT NOT NULL DEFAULT 'lishi',
+                citation_style TEXT NOT NULL DEFAULT 'auto',
                 docx_preset TEXT NOT NULL DEFAULT 'lishi_journal',
                 footnotes_json TEXT NOT NULL DEFAULT '{}',
                 typography_json TEXT NOT NULL DEFAULT '{}',
                 created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+                updated_at REAL NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS manuscript_sections (
@@ -235,6 +234,49 @@ def init_manuscript_tables(conn: Optional[sqlite3.Connection] = None) -> None:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(manuscripts)").fetchall()}
         if "typography_json" not in cols:
             conn.execute("ALTER TABLE manuscripts ADD COLUMN typography_json TEXT NOT NULL DEFAULT '{}'")
+        # Lossless v4.1 migration: decouple manuscripts from projects (remove ON DELETE CASCADE FK)
+        row_ddl = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='manuscripts'"
+        ).fetchone()
+        if row_ddl and row_ddl["sql"] and "FOREIGN KEY" in row_ddl["sql"].upper():
+            conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                conn.executescript(
+                    """
+                    CREATE TABLE manuscripts_v41_tmp (
+                        id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        subtitle TEXT NOT NULL DEFAULT '',
+                        author TEXT NOT NULL DEFAULT '',
+                        abstract TEXT NOT NULL DEFAULT '',
+                        keywords TEXT NOT NULL DEFAULT '',
+                        citation_style TEXT NOT NULL DEFAULT 'auto',
+                        docx_preset TEXT NOT NULL DEFAULT 'lishi_journal',
+                        footnotes_json TEXT NOT NULL DEFAULT '{}',
+                        typography_json TEXT NOT NULL DEFAULT '{}',
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL
+                    );
+                    INSERT INTO manuscripts_v41_tmp (
+                        id, project_id, title, subtitle, author, abstract, keywords,
+                        citation_style, docx_preset, footnotes_json, typography_json,
+                        created_at, updated_at
+                    )
+                    SELECT
+                        id, COALESCE(project_id, ''), title, COALESCE(subtitle, ''), COALESCE(author, ''),
+                        COALESCE(abstract, ''), COALESCE(keywords, ''), COALESCE(citation_style, 'auto'),
+                        COALESCE(docx_preset, 'lishi_journal'), COALESCE(footnotes_json, '{}'),
+                        COALESCE(typography_json, '{}'), created_at, updated_at
+                    FROM manuscripts;
+                    DROP TABLE manuscripts;
+                    ALTER TABLE manuscripts_v41_tmp RENAME TO manuscripts;
+                    CREATE INDEX IF NOT EXISTS idx_manuscripts_project
+                        ON manuscripts(project_id, updated_at DESC);
+                    """
+                )
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON")
         conn.commit()
     finally:
         if own_conn:
@@ -279,15 +321,11 @@ def _format_repeat_footnote(
     is_zh = (style == "lishi") or (style == "auto" and citation_formatter.is_chinese_bib(bib))
     pg = (page_str or "").strip()
 
-    if is_consecutive:
-        if is_zh:
-            if same_page or not pg:
-                return "同前引。", "ibid"
-            return f"同前引，第{pg}页。", "ibid"
-        else:
-            if same_page or not pg:
-                return "Ibid.", "ibid"
-            return f"Ibid., {pg}.", "ibid"
+    if is_consecutive and is_zh:
+        if same_page or not pg:
+            return "同前引。", "ibid"
+        return f"同前引，第{pg}页。", "ibid"
+    # CMOS 18th (13.34 / 13.37): Shortened notes replace "Ibid." for all repeat foreign citations.
 
     # Non-consecutive repeat -> Short Note
     stitle = _short_title(bib.get("title") or "", is_zh)
@@ -332,6 +370,9 @@ def _format_footnote_text(
     doc_id = (fn_meta.get("doc_id") or "").strip()
     page_str = str(fn_meta.get("page_number") or "").strip()
 
+    fn_override = str(fn_meta.get("style_override") or "").strip().lower()
+    eff_style = fn_override if fn_override in ("lishi", "chicago", "auto") else style
+
     bib: Optional[Dict[str, Any]] = None
     if doc_id:
         if doc_id not in doc_cache:
@@ -343,11 +384,11 @@ def _format_footnote_text(
                 if auto_ibid and seen_doc_ids is not None and doc_id in seen_doc_ids:
                     is_consec = (prev_doc_id == doc_id)
                     same_pg = is_consec and (prev_page == page_str)
-                    rep_text, rep_form = _format_repeat_footnote(bib, page_str, style, is_consec, same_pg)
+                    rep_text, rep_form = _format_repeat_footnote(bib, page_str, eff_style, is_consec, same_pg)
                     return rep_text, bib, rep_form
-                if style == "chicago":
+                if eff_style == "chicago":
                     formatted = citation_formatter.format_chicago_footnote(bib, page_str)
-                elif style == "auto":
+                elif eff_style == "auto":
                     formatted = citation_formatter.format_auto_footnote(bib, page_str)
                 else:
                     formatted = citation_formatter.format_lishi_footnote(bib, page_str)
@@ -367,7 +408,7 @@ def resolve_manuscript_citations(manuscript: Dict[str, Any]) -> Dict[str, Any]:
     assign sequential numbers 1..N, format dynamically (supporting Ibid./同前引 & short notes),
     and assemble a deduplicated bibliography list.
     """
-    style = manuscript.get("citation_style") or "lishi"
+    style = manuscript.get("citation_style") or "auto"
     typo = normalize_typography(manuscript.get("typography"))
     auto_ibid = bool(typo.get("auto_ibid", True))
     footnotes_map: Dict[str, Any] = manuscript.get("footnotes") or {}
@@ -444,6 +485,7 @@ def resolve_manuscript_citations(manuscript: Dict[str, Any]) -> Dict[str, Any]:
                     "page_number": page_str,
                     "segment_id": str(meta.get("segment_id") or ""),
                     "custom_text": str(meta.get("custom_text") or ""),
+                    "style_override": str(meta.get("style_override") or ""),
                     "sources_count": len(sources) if sources else (1 if doc_id else 0),
                     "cite_form": "composite" if len(sources) > 1 else cite_form,
                     "formatted_text": text,
@@ -513,23 +555,41 @@ def resolve_manuscript_citations(manuscript: Dict[str, Any]) -> Dict[str, Any]:
     return manuscript
 
 
-def list_manuscripts(project_id: str) -> List[Dict[str, Any]]:
+def list_manuscripts(project_id: str = "") -> List[Dict[str, Any]]:
     init_manuscript_tables()
     conn = storage.get_conn()
     try:
-        rows = conn.execute(
-            """
-            SELECT m.*,
-                   COUNT(s.id) AS section_count,
-                   COALESCE(SUM(s.word_count), 0) AS total_words
-            FROM manuscripts m
-            LEFT JOIN manuscript_sections s ON s.manuscript_id = m.id
-            WHERE m.project_id = ?
-            GROUP BY m.id
-            ORDER BY m.updated_at DESC
-            """,
-            (project_id,),
-        ).fetchall()
+        pid = (project_id or "").strip()
+        if not pid or pid == "__ALL__":
+            rows = conn.execute(
+                """
+                SELECT m.*,
+                       COALESCE(p.name, '') AS project_name,
+                       COUNT(s.id) AS section_count,
+                       COALESCE(SUM(s.word_count), 0) AS total_words
+                FROM manuscripts m
+                LEFT JOIN projects p ON p.id = m.project_id
+                LEFT JOIN manuscript_sections s ON s.manuscript_id = m.id
+                GROUP BY m.id
+                ORDER BY m.updated_at DESC
+                """
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT m.*,
+                       COALESCE(p.name, '') AS project_name,
+                       COUNT(s.id) AS section_count,
+                       COALESCE(SUM(s.word_count), 0) AS total_words
+                FROM manuscripts m
+                LEFT JOIN projects p ON p.id = m.project_id
+                LEFT JOIN manuscript_sections s ON s.manuscript_id = m.id
+                WHERE m.project_id = ?
+                GROUP BY m.id
+                ORDER BY m.updated_at DESC
+                """,
+                (pid,),
+            ).fetchall()
         out = []
         for r in rows:
             d = dict(r)
@@ -548,17 +608,17 @@ def list_manuscripts(project_id: str) -> List[Dict[str, Any]]:
 
 
 def create_manuscript(
-    project_id: str,
-    title: str,
+    project_id: str = "",
+    title: str = "未命名论文草稿",
     author: str = "",
-    citation_style: str = "lishi",
+    citation_style: str = "auto",
     docx_preset: str = "lishi_journal",
 ) -> Dict[str, Any]:
     init_manuscript_tables()
     mid = "ms_" + uuid.uuid4().hex[:12]
     now = _now()
     clean_title = (title or "").strip() or "未命名论文草稿"
-    style = citation_style if citation_style in ("lishi", "chicago", "auto") else "lishi"
+    style = citation_style if citation_style in ("lishi", "chicago", "auto") else "auto"
     preset = docx_preset if docx_preset in ("lishi_journal", "chicago_en", "thesis_cn") else "lishi_journal"
 
     conn = storage.get_conn()
@@ -776,7 +836,22 @@ def update_section(section_id: str, data: Dict[str, Any]) -> Optional[Dict[str, 
             conn.execute("UPDATE manuscripts SET updated_at = ? WHERE id = ?", (now, cur["manuscript_id"]))
         conn.commit()
         updated = conn.execute("SELECT * FROM manuscript_sections WHERE id = ?", (section_id,)).fetchone()
-        return dict(updated) if updated else None
+        result = dict(updated) if updated else None
+        if result and (content_html or "") != (cur.get("content_html") or ""):
+            try:
+                from core.routes import revisions as _rev_mod
+                _rev_mod.create_revision(
+                    manuscript_id=cur["manuscript_id"],
+                    section_id=section_id,
+                    section_title=title,
+                    content_html=content_html or "",
+                    label="自动快照",
+                    is_milestone=False,
+                    min_interval_sec=300,
+                )
+            except Exception:
+                pass
+        return result
     finally:
         conn.close()
 
@@ -833,8 +908,7 @@ def _build_citation_usage_index(
             bucket.append(rec)
 
     ms_rows = conn.execute(
-        "SELECT id, title, footnotes_json FROM manuscripts WHERE project_id = ?",
-        (project_id,),
+        "SELECT id, title, footnotes_json FROM manuscripts"
     ).fetchall()
 
     for mr in ms_rows:
@@ -979,6 +1053,22 @@ def _is_image_document(mime_type: str, filename: str) -> bool:
     return ext in _IMAGE_ARCHIVE_EXTS
 
 
+def _resolve_doc_folder(custom_folder: str, filename: str) -> str:
+    """Mirror Layer 1 getDocFolderName(): custom_folder ('__ROOT__' -> '') else directory part of filename."""
+    cf = (custom_folder or "").strip()
+    if cf == "__ROOT__":
+        return ""
+    if cf:
+        return cf
+    raw = (filename or "").replace("\\", "/").strip()
+    if not raw or "/" not in raw:
+        return ""
+    parts = [p for p in raw.split("/") if p]
+    if len(parts) < 2:
+        return ""
+    return "/".join(parts[:-1])
+
+
 def _norm_dedup_text(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip()).lower()
 
@@ -986,7 +1076,7 @@ def _norm_dedup_text(text: str) -> str:
 def get_project_materials(
     project_id: str,
     query: str = "",
-    citation_style: str = "lishi",
+    citation_style: str = "auto",
     current_manuscript_id: str = "",
 ) -> Dict[str, Any]:
     """
@@ -997,32 +1087,61 @@ def get_project_materials(
     """
     init_manuscript_tables()
     q = (query or "").strip().lower()
-    style = citation_style if citation_style in ("lishi", "chicago", "auto") else "lishi"
+    style = citation_style if citation_style in ("lishi", "chicago", "auto") else "auto"
     cur_mid = (current_manuscript_id or "").strip()
+
+    scope_pid = (project_id or "").strip()
+    is_all_projects = scope_pid in ("__ALL__", "all", "*")
 
     conn = storage.get_conn()
     try:
-        mat_usage, seg_usage, doc_usage = _build_citation_usage_index(conn, project_id)
-        doc_rows = conn.execute(
-            """
-            SELECT id, title, filename, mime_type, bib_json, segments_json, notes, custom_folder
-            FROM documents
-            WHERE project_id = ?
-            ORDER BY updated_at DESC
-            """,
-            (project_id,),
-        ).fetchall()
-        ann_rows = conn.execute(
-            """
-            SELECT a.*, d.title AS doc_title
-            FROM text_annotations a
-            INNER JOIN documents d ON d.id = a.document_id
-            WHERE d.project_id = ?
-            ORDER BY a.created_at DESC
-            LIMIT 250
-            """,
-            (project_id,),
-        ).fetchall()
+        mat_usage, seg_usage, doc_usage = _build_citation_usage_index(conn, scope_pid)
+        if is_all_projects:
+            doc_rows = conn.execute(
+                """
+                SELECT d.id, d.project_id, COALESCE(p.name, '') AS project_name,
+                       d.title, d.filename, d.mime_type, d.bib_json, d.segments_json, d.notes, d.custom_folder
+                FROM documents d
+                LEFT JOIN projects p ON p.id = d.project_id
+                ORDER BY d.updated_at DESC
+                """
+            ).fetchall()
+            ann_rows = conn.execute(
+                """
+                SELECT a.*, d.title AS doc_title, d.project_id AS doc_project_id,
+                       COALESCE(p.name, '') AS project_name
+                FROM text_annotations a
+                INNER JOIN documents d ON d.id = a.document_id
+                LEFT JOIN projects p ON p.id = d.project_id
+                ORDER BY a.created_at DESC
+                LIMIT 600
+                """
+            ).fetchall()
+        else:
+            doc_rows = conn.execute(
+                """
+                SELECT d.id, d.project_id, COALESCE(p.name, '') AS project_name,
+                       d.title, d.filename, d.mime_type, d.bib_json, d.segments_json, d.notes, d.custom_folder
+                FROM documents d
+                LEFT JOIN projects p ON p.id = d.project_id
+                WHERE d.project_id = ?
+                ORDER BY d.updated_at DESC
+                """,
+                (scope_pid,),
+            ).fetchall()
+            ann_rows = conn.execute(
+                """
+                SELECT a.*, d.title AS doc_title, d.project_id AS doc_project_id,
+                       COALESCE(p.name, '') AS project_name
+                FROM text_annotations a
+                INNER JOIN documents d ON d.id = a.document_id
+                LEFT JOIN projects p ON p.id = d.project_id
+                WHERE d.project_id = ?
+                ORDER BY a.created_at DESC
+                LIMIT 400
+                """,
+                (scope_pid,),
+            ).fetchall()
     finally:
         conn.close()
 
@@ -1066,15 +1185,19 @@ def get_project_materials(
         bib = citation_formatter.normalize_bib(raw_bib, doc)
         doc_bib_map[did] = bib
 
+        doc_pid = (doc.get("project_id") or "").strip()
+        doc_pname = (doc.get("project_name") or "").strip()
         doc_title = bib.get("title") or doc.get("title") or doc.get("filename") or "未命名文献"
         doc_filename = (doc.get("filename") or "").strip()
         doc_mime = (doc.get("mime_type") or "").strip()
-        doc_folder = (doc.get("custom_folder") or "").strip()
+        doc_folder = _resolve_doc_folder(doc.get("custom_folder") or "", doc_filename)
         doc_is_image = _is_image_document(doc_mime, doc_filename)
         grp_type = "folder" if (doc_is_image and doc_folder) else "document"
-        grp_key = f"folder::{doc_folder}" if grp_type == "folder" else f"doc::{did}"
+        grp_key = f"folder::{doc_pid}::{doc_folder}" if grp_type == "folder" else f"doc::{did}"
         grp_title = doc_folder if grp_type == "folder" else doc_title
         doc_meta_map[did] = {
+            "project_id": doc_pid,
+            "project_name": doc_pname,
             "doc_title": doc_title,
             "filename": doc_filename,
             "mime_type": doc_mime,
@@ -1088,16 +1211,25 @@ def get_project_materials(
         bib_preview = citation_formatter.format_auto_bibliography(bib)
         d_usages, d_in_cur = _doc_usage_meta(did)
 
-        if not q or q in doc_title.lower() or q in bib_preview.lower() or q in (bib.get("authors") or "").lower():
+        if (not doc_is_image) and (
+            not q
+            or q in doc_title.lower()
+            or q in bib_preview.lower()
+            or q in (bib.get("authors") or "").lower()
+            or q in doc_pname.lower()
+            or q in doc_folder.lower()
+        ):
             bib_list.append(
                 {
                     "doc_id": did,
+                    "project_id": doc_pid,
+                    "project_name": doc_pname,
                     "doc_title": doc_title,
                     "authors": bib.get("authors") or "",
                     "year": bib.get("year") or "",
                     "category": bib.get("category") or "book",
                     "footnote_preview": bib_preview,
-                    "custom_folder": doc.get("custom_folder") or "",
+                    "custom_folder": doc_folder,
                     "cited_in": d_usages,
                     "cited_in_current": d_in_cur,
                 }
@@ -1148,6 +1280,8 @@ def get_project_materials(
                         {
                             "id": sn_id,
                             "item_type": "note",
+                            "project_id": doc_pid,
+                            "project_name": doc_pname,
                             "doc_id": did,
                             "doc_title": doc_title,
                             "filename": doc_filename,
@@ -1175,6 +1309,8 @@ def get_project_materials(
                     excerpts_list.append(
                         {
                             "id": exc_id,
+                            "project_id": doc_pid,
+                            "project_name": doc_pname,
                             "doc_id": did,
                             "doc_title": doc_title,
                             "page_number": pg,
@@ -1216,6 +1352,8 @@ def get_project_materials(
                     {
                         "id": dn_id,
                         "item_type": "note",
+                        "project_id": doc_pid,
+                        "project_name": doc_pname,
                         "doc_id": did,
                         "doc_title": doc_title,
                         "filename": doc_filename,
@@ -1245,12 +1383,14 @@ def get_project_materials(
         pg = seg_page_map.get((did, sid), "")
         bib = doc_bib_map.get(did) or {"title": a.get("doc_title") or "未命名文献"}
         dmeta = doc_meta_map.get(did) or {}
+        a_pid = dmeta.get("project_id") or (a.get("doc_project_id") or "")
+        a_pname = dmeta.get("project_name") or (a.get("project_name") or "")
         doc_title = dmeta.get("doc_title") or bib.get("title") or a.get("doc_title") or "未命名文献"
         doc_filename = dmeta.get("filename") or ""
         doc_folder = dmeta.get("custom_folder") or ""
         doc_is_image = bool(dmeta.get("is_image", False))
         grp_type = dmeta.get("group_type") or ("folder" if (doc_is_image and doc_folder) else "document")
-        grp_key = dmeta.get("group_key") or (f"folder::{doc_folder}" if grp_type == "folder" else f"doc::{did}")
+        grp_key = dmeta.get("group_key") or (f"folder::{a_pid}::{doc_folder}" if grp_type == "folder" else f"doc::{did}")
         grp_title = dmeta.get("group_title") or (doc_folder if grp_type == "folder" else doc_title)
         anchor = (a.get("anchor_text") or "").strip()
         comment = (a.get("comment") or "").strip()
@@ -1274,6 +1414,8 @@ def get_project_materials(
             {
                 "id": a["id"],
                 "item_type": "annotation",
+                "project_id": a_pid,
+                "project_name": a_pname,
                 "doc_id": did,
                 "doc_title": doc_title,
                 "filename": doc_filename,
@@ -1450,7 +1592,7 @@ def get_document_page_context(doc_id: str, pdf_page: int) -> Dict[str, Any]:
 
 def format_citation_preview(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Format a library or manual citation for insertion into a composite footnote."""
-    style = (payload.get("style") or "lishi").strip().lower()
+    style = (payload.get("style") or "auto").strip().lower()
     page_str = str(payload.get("page_number") or "").strip()
     doc_id = (payload.get("doc_id") or "").strip()
     if doc_id:
@@ -1788,14 +1930,30 @@ PHRASE_CATEGORIES = {
 
 def list_phrases(project_id: str = "", category: str = "", query: str = "") -> List[Dict[str, Any]]:
     init_manuscript_tables()
+    scope_pid = (project_id or "").strip()
+    is_all = scope_pid in ("__ALL__", "all", "*")
     conn = storage.get_conn()
     try:
-        sql = "SELECT * FROM academic_phrases WHERE (project_id = '' OR project_id = ?)"
-        params: List[Any] = [project_id or ""]
+        if is_all:
+            sql = """
+                SELECT ap.*, COALESCE(p.name, '') AS project_name
+                FROM academic_phrases ap
+                LEFT JOIN projects p ON p.id = ap.project_id
+                WHERE 1=1
+            """
+            params: List[Any] = []
+        else:
+            sql = """
+                SELECT ap.*, COALESCE(p.name, '') AS project_name
+                FROM academic_phrases ap
+                LEFT JOIN projects p ON p.id = ap.project_id
+                WHERE (ap.project_id = '' OR ap.project_id = ?)
+            """
+            params = [scope_pid]
         if category and category in PHRASE_CATEGORIES:
-            sql += " AND category = ?"
+            sql += " AND ap.category = ?"
             params.append(category)
-        sql += " ORDER BY created_at DESC LIMIT 300"
+        sql += " ORDER BY ap.created_at DESC LIMIT 300"
         rows = conn.execute(sql, tuple(params)).fetchall()
         out = [dict(r) for r in rows]
     finally:

@@ -11,6 +11,7 @@ import re
 import mimetypes
 import os
 import platform
+import sys
 import threading
 import time
 import urllib.parse
@@ -19,12 +20,59 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from core import citation_formatter, docx_exporter, llm_client, manuscripts, minicpm, obsidian_exporter, storage, updater
+from core import citation_formatter, docx_exporter, llm_client, logging_utils, manuscripts, minicpm, obsidian_exporter, routes, storage, updater, validators
 
 STATIC_DIR = storage.RESOURCE_DIR / "web"
-APP_VERSION = "4.0.0-XMU.1"
-RELEASE_DATE = "2026-12-27"
+APP_VERSION = "4.1.0-XMU.1"
+RELEASE_DATE = "2026-12-31"
 DEVELOPER_CREDIT = "Developed by Devin Shi, with assistance of AI"
+
+def _compute_runtime_fingerprint() -> str:
+    """Compute a fast, deterministic fingerprint of the active installation/build.
+
+    Changes whenever the app is launched from a different directory, rebuilt, or
+    overwritten in-place—allowing DocuLab.py to smoothly restart even when APP_VERSION
+    is unchanged.
+    """
+    h = hashlib.sha256()
+    h.update(f"ver:{APP_VERSION}|frozen:{int(bool(storage.IS_FROZEN))}|".encode("utf-8"))
+    try:
+        if getattr(sys, "frozen", False):
+            exe = os.path.realpath(sys.executable)
+            h.update(f"exe:{exe}|".encode("utf-8"))
+            st = os.stat(exe)
+            h.update(f"{st.st_size}:{st.st_mtime_ns}|".encode("utf-8"))
+        else:
+            root_real = os.path.realpath(str(storage.RESOURCE_DIR))
+            h.update(f"root:{root_real}|".encode("utf-8"))
+    except Exception:
+        pass
+
+    base = Path(storage.RESOURCE_DIR)
+    candidates = [
+        base / "DocuLab.py",
+        base / "web" / "index.html",
+        base / "web" / "app.js",
+        base / "web" / "writer.js",
+        base / "web" / "styles.css",
+    ]
+    for sub, pat in (("core", "*.py"), ("core/routes", "*.py"), ("web/modules", "*.js")):
+        d = base / sub
+        if d.is_dir():
+            candidates.extend(sorted(d.glob(pat)))
+    for fp in candidates:
+        try:
+            if fp.is_file():
+                st = fp.stat()
+                rel = fp.relative_to(base).as_posix()
+                h.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}|".encode("utf-8"))
+        except Exception:
+            continue
+    return h.hexdigest()[:16]
+
+
+RUNTIME_FINGERPRINT = _compute_runtime_fingerprint()
+
 _STATIC_CACHE: Dict[str, Tuple[bytes, Optional[bytes], str]] = {}
 _STATIC_CACHE_LOCK = threading.Lock()
 _SERVICE_ACTIVE = True
@@ -535,12 +583,16 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     return self._send_json({"error": "项目不存在"}, 404)
                 return self._send_json(pack)
 
+            if routes.dispatch_get(self, path, qs):
+                return
+
             if path == "/api/health":
                 return self._send_json({
                     "ok": True,
                     "active": _SERVICE_ACTIVE,
                     "app": "DocuLab-XMU",
                     "version": APP_VERSION,
+                    "build_fingerprint": RUNTIME_FINGERPRINT,
                     "release_date": RELEASE_DATE,
                     "db_integrity_ok": storage.LAST_INTEGRITY_OK,
                     "developer": DEVELOPER_CREDIT,
@@ -548,6 +600,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                     "data_dir": str(storage.DATA_DIR),
                     "is_frozen": storage.IS_FROZEN,
                     "releases_url": storage.RELEASES_URL,
+                    "strict_offline_mode": storage.get_settings().get("strict_offline_mode", "0") == "1",
                 })
 
             if path == "/api/ai/clean-progress":
@@ -600,7 +653,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/projects/") and path.endswith("/materials"):
                 pid = path.split("/")[3]
                 q = qs.get("q", [""])[0]
-                style = (qs.get("style", ["lishi"])[0] or "lishi").strip().lower()
+                style = (qs.get("style", ["auto"])[0] or "auto").strip().lower()
                 cur_mid = (qs.get("manuscript_id", [""])[0] or "").strip()
                 return self._send_json(
                     manuscripts.get_project_materials(
@@ -617,9 +670,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 mime = mimetypes.guess_type(str(media_path))[0] or "application/octet-stream"
                 return self._serve_file_with_range(str(media_path), mime, head_only=False)
             if path == "/api/manuscripts":
-                pid = qs.get("project_id", [""])[0]
-                if not pid:
-                    return self._send_json({"error": "缺少 project_id"}, 400)
+                pid = qs.get("project_id", ["__ALL__"])[0]
                 return self._send_json({
                     "manuscripts": manuscripts.list_manuscripts(pid),
                     "presets": {k: v["label"] for k, v in docx_exporter.DOCX_PRESETS.items()},
@@ -801,7 +852,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
     def _handle_update_from_zip(self) -> None:
         if storage.IS_FROZEN:
             return self._send_json(
-                {"error": "当前为独立安装包版本，请直接下载新版 .dmg（Mac）或 Setup.exe（Windows）覆盖安装升级，您的所有个人数据将自动完整保留。"},
+                {"error": "请先完整备份数据，再从厦门大学云盘下载对应系统的厦大版安装包。"},
                 400,
             )
         try:
@@ -815,7 +866,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         raw_bytes = self.rfile.read(length)
         current_port = int(self.server.server_address[1]) if hasattr(self.server, "server_address") else 18765
         try:
-            res = updater.prepare_and_launch_zip_update(raw_bytes, APP_VERSION, current_port)
+            qs_upd = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            expected_sha256 = (self.headers.get("X-DocuLab-SHA256") or (qs_upd.get("sha256", [""])[0]) or "").strip()
+            res = updater.prepare_and_launch_zip_update(raw_bytes, APP_VERSION, current_port, expected_sha256=expected_sha256)
         except ValueError as ve:
             return self._send_json({"error": str(ve)}, 400)
         except Exception as e:
@@ -853,6 +906,13 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
             except ValueError as ve:
                 return self._send_json({"error": str(ve)}, 413)
+
+            if not _SERVICE_ACTIVE and (path.startswith("/api/ai/") or path == "/api/tasks/offline-ocr-batch" or
+                                       (path.startswith("/api/manuscripts/") and path.endswith("/ai-assist"))):
+                return self._send_json({"error": "本地服务当前已停止，请先点击左下角「▶ 启动服务」后再运行 AI 任务。"}, 503)
+
+            if routes.dispatch_post(self, path, body):
+                return
 
             if path == "/api/service/stop":
                 _SERVICE_ACTIVE = False
@@ -910,10 +970,6 @@ class DocuLabHandler(BaseHTTPRequestHandler):
 
             if path == "/api/system/dismiss-onboarding":
                 return self._send_json(storage.dismiss_onboarding())
-
-            if not _SERVICE_ACTIVE and (path.startswith("/api/ai/") or
-                                       (path.startswith("/api/manuscripts/") and path.endswith("/ai-assist"))):
-                return self._send_json({"error": "本地服务当前已停止，请先点击左下角「▶ 启动服务」后再运行 AI 任务。"}, 503)
 
             if path in ("/api/xmu/setup", "/api/xmu/bind"):
                 # Validate both choices before testing or persisting any credentials.
@@ -1880,13 +1936,11 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 return self._send_json({"url": f"/api/writer/media/{safe_name}", "filename": safe_name, "mime_type": mime})
             if path == "/api/manuscripts":
                 pid = (body.get("project_id") or "").strip()
-                if not pid:
-                    return self._send_json({"error": "缺少 project_id"}, 400)
                 ms = manuscripts.create_manuscript(
                     project_id=pid,
                     title=body.get("title") or "未命名论文草稿",
                     author=body.get("author") or "",
-                    citation_style=body.get("citation_style") or "lishi",
+                    citation_style=body.get("citation_style") or "auto",
                     docx_preset=body.get("docx_preset") or "lishi_journal",
                 )
                 return self._send_json({"manuscript": ms})
@@ -1917,7 +1971,7 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 if mode == "translate_en":
                     sys_prompt = (
                         "You are an expert academic historian and translator preparing a manuscript for an international peer-reviewed journal "
-                        "(Chicago Manual of Style 17th ed.). Translate the user's Chinese academic paragraph into idiomatic, rigorous, publication-grade "
+                        "(Chicago Manual of Style 18th ed.). Translate the user's Chinese academic paragraph into idiomatic, rigorous, publication-grade "
                         "academic English. STRICTLY adhere to any terminology mappings in the Project Domain Context & Glossary below. "
                         "Preserve all citation markers like [1] in their exact logical positions. Do NOT invent any historical facts or citations. "
                         "Output ONLY the translated English text without commentary."
@@ -2008,6 +2062,9 @@ class DocuLabHandler(BaseHTTPRequestHandler):
                 ms = manuscripts.get_manuscript(sec["manuscript_id"])
                 return self._send_json({"section": sec, "manuscript": ms})
             if path.startswith("/api/documents/"):
+                v_err = validators.validate_document_patch(body)
+                if v_err:
+                    return self._send_json({"error": v_err}, 400)
                 doc = storage.update_document(path.split("/")[3], body)
                 return self._send_json({"document": doc}) if doc else self._send_json({"error": "文献不存在"}, 404)
             self._send_json({"error": "Not found"}, 404)
@@ -2021,6 +2078,8 @@ class DocuLabHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         try:
+            if routes.dispatch_delete(self, path):
+                return
             if path.startswith("/api/providers/"):
                 return self._send_json({"ok": storage.delete_provider(path.split("/")[3])})
             if path.startswith("/api/projects/"):

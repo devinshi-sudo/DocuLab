@@ -67,7 +67,7 @@ def request(image="", test=False, mode=None):
         if _process is None or _process.poll() is not None or _current_mode != mode:
             _stop()
             from core.windows_runtime import prepare
-            packages = prepare(mode)
+            packages = prepare(mode, offline=storage.get_settings().get("strict_offline_mode") == "1")
             _current_mode = mode
             _process = subprocess.Popen(
                 [str(executable), "-I", "-B", "-X", "utf8", str(WORKER), str(base), mode, str(packages)],
