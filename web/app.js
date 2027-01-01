@@ -6099,7 +6099,13 @@ function splitWesternAuthorsJs(raw) {
   return { names: [cleaned], isEd, hasEtAl };
 }
 
+function isPre1900YearJs(yearStr) {
+  const m = String(yearStr || "").match(/\b(\d{4})\b/);
+  return m ? parseInt(m[1], 10) < 1900 : false;
+}
+
 function formatChicagoAuthorsBibJs(raw) {
+  // CMOS 18th (13.23 / 13.107): up to 6 authors listed in full; 7+ list first 3 + ', et al.'
   const { names, isEd, hasEtAl } = splitWesternAuthorsJs(raw);
   if (!names.length) return "";
   if (hasCjkText(names.join(" "))) {
@@ -6109,7 +6115,7 @@ function formatChicagoAuthorsBibJs(raw) {
   const edSuffix = isEd ? ((names.length > 1 || hasEtAl) ? ", eds." : ", ed.") : "";
   if (hasEtAl) {
     const first = formatNameInvertedJs(names[0]);
-    const rest = names.slice(1, 7).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
+    const rest = names.slice(1, 3).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
     return `${[first, ...rest].join(", ")}, et al.${edSuffix}`;
   }
   if (names.length === 1) return formatNameInvertedJs(names[0]) + edSuffix;
@@ -6117,18 +6123,19 @@ function formatChicagoAuthorsBibJs(raw) {
     const second = isCorporateWesternAuthorJs(names[1]) ? String(names[1]).trim() : formatNameNaturalJs(names[1]);
     return `${formatNameInvertedJs(names[0])}, and ${second}${edSuffix}`;
   }
-  if (names.length <= 10) {
+  if (names.length <= 6) {
     const first = formatNameInvertedJs(names[0]);
     const middle = names.slice(1, -1).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
     const last = isCorporateWesternAuthorJs(names[names.length - 1]) ? String(names[names.length - 1]).trim() : formatNameNaturalJs(names[names.length - 1]);
     return `${[first, ...middle].join(", ")}, and ${last}${edSuffix}`;
   }
   const first = formatNameInvertedJs(names[0]);
-  const rest = names.slice(1, 7).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
+  const rest = names.slice(1, 3).map((n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n)));
   return `${[first, ...rest].join(", ")}, et al.${edSuffix}`;
 }
 
 function formatChicagoAuthorsNoteJs(raw) {
+  // CMOS 18th (13.23): 1-2 authors in full; 3+ authors use First Last et al.
   const { names, isEd, hasEtAl } = splitWesternAuthorsJs(raw);
   if (!names.length) return "";
   if (hasCjkText(names.join(" "))) {
@@ -6137,10 +6144,9 @@ function formatChicagoAuthorsNoteJs(raw) {
   }
   const edSuffix = isEd ? ((names.length > 1 || hasEtAl) ? ", eds." : ", ed.") : "";
   const nat = (n) => (isCorporateWesternAuthorJs(n) ? String(n).trim() : formatNameNaturalJs(n));
-  if (hasEtAl || names.length >= 4) return `${nat(names[0])} et al.${edSuffix}`;
+  if (hasEtAl || names.length >= 3) return `${nat(names[0])} et al.${edSuffix}`;
   if (names.length === 1) return nat(names[0]) + edSuffix;
-  if (names.length === 2) return `${nat(names[0])} and ${nat(names[1])}${edSuffix}`;
-  return `${nat(names[0])}, ${nat(names[1])}, and ${nat(names[2])}${edSuffix}`;
+  return `${nat(names[0])} and ${nat(names[1])}${edSuffix}`;
 }
 
 function normalizeEnPageRangeJs(pg) {
@@ -6325,9 +6331,12 @@ function formatChicagoFootnote(bib, doc, page = "") {
   let s = `${head}*${title}*`;
   if (b.translator) s += `, trans. ${formatChicagoAuthorsNoteJs(b.translator) || b.translator}`;
   const pubBits = [];
-  if (b.place && b.publisher) pubBits.push(`${b.place}: ${b.publisher}`);
-  else if (b.publisher) pubBits.push(b.publisher);
-  else if (b.place) pubBits.push(b.place);
+  if (b.publisher) {
+    if (b.place && isPre1900YearJs(b.year)) pubBits.push(`${b.place}: ${b.publisher}`);
+    else pubBits.push(b.publisher);
+  } else if (b.place) {
+    pubBits.push(b.place);
+  }
   if (b.year) pubBits.push(b.year);
   if (pubBits.length) s += ` (${pubBits.join(", ")})`;
   if (p) s += `, ${normalizeEnPageRangeJs(p)}`;
@@ -6368,9 +6377,12 @@ function formatChicagoBibliography(bib, doc) {
   let s = `${head}${tPart}`;
   if (b.translator) s += ` Translated by ${(formatChicagoAuthorsNoteJs(b.translator) || b.translator).replace(/\.+$/, "")}.`;
   const pubBits = [];
-  if (b.place && b.publisher) pubBits.push(`${b.place}: ${b.publisher}`);
-  else if (b.publisher) pubBits.push(b.publisher);
-  else if (b.place) pubBits.push(b.place);
+  if (b.publisher) {
+    if (b.place && isPre1900YearJs(b.year)) pubBits.push(`${b.place}: ${b.publisher}`);
+    else pubBits.push(b.publisher);
+  } else if (b.place) {
+    pubBits.push(b.place);
+  }
   if (b.year) pubBits.push(b.year);
   if (pubBits.length) s += ` ${pubBits.join(", ")}.`;
   if (doiUrl) s += ` ${doiUrl}.`;
@@ -9617,3 +9629,20 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("#btnOnboardingStartFresh")) $("#btnOnboardingStartFresh").addEventListener("click", dismissOnboardingModal);
   if ($("#btnCloseOnboarding")) $("#btnCloseOnboarding").addEventListener("click", dismissOnboardingModal);
 });
+
+window.doculabRefreshAfterBibImport = async function (targetProjectId, isNewProject) {
+  try {
+    await loadProjects();
+    if (targetProjectId) {
+      state.selectedProjectEditId = targetProjectId;
+      if (isNewProject) {
+        state.currentProjectId = targetProjectId;
+      }
+    }
+    renderProjectSelect();
+    if ($("#view-projects") && $("#view-projects").classList.contains("active")) {
+      renderProjectsView();
+    }
+    await loadDocuments();
+  } catch (_) {}
+};

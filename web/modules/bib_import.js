@@ -24,6 +24,37 @@ function toast(msg, isErr = false) {
   setTimeout(() => el.remove(), 3400);
 }
 
+function syncNewProjectRow() {
+  const sel = $("v41BibTargetProject");
+  const row = $("v41BibNewProjectRow");
+  if (!sel || !row) return;
+  const isNew = sel.value === "__NEW__";
+  row.classList.toggle("hidden", !isNew);
+  if (isNew) {
+    autoSuggestNewProjectName();
+  }
+}
+
+function autoSuggestNewProjectName() {
+  const inp = $("v41BibNewProjectName");
+  if (!inp || inp.dataset.userEdited === "1") return;
+  if (_bibActiveTab === "zotero") {
+    const colSel = $("v41ZoteroCollectionSelect");
+    if (colSel && colSel.value && colSel.value !== "all") {
+      const rawLabel = colSel.options[colSel.selectedIndex]?.textContent || "";
+      const cleanName = rawLabel.replace(/（\d+）\s*$/, "").trim();
+      if (cleanName) {
+        inp.value = cleanName;
+        return;
+      }
+    }
+    if (!inp.value.trim()) inp.value = "Zotero 导入书库";
+  } else if (_bibFileName) {
+    const stem = _bibFileName.replace(/\.[^.]+$/, "").trim();
+    if (stem) inp.value = stem;
+  }
+}
+
 async function populateProjectTargets() {
   const sel = $("v41BibTargetProject");
   if (!sel) return;
@@ -34,20 +65,29 @@ async function populateProjectTargets() {
     const activeSelect = document.getElementById("projectSelect");
     const curPid = activeSelect ? activeSelect.value : "";
     sel.innerHTML = "";
-    if (!projs.length) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "（请先新建一个研究项目）";
-      sel.appendChild(opt);
-      return;
-    }
+
+    const newOpt = document.createElement("option");
+    newOpt.value = "__NEW__";
+    newOpt.textContent = "＋ 新建研究项目并导入…";
+    sel.appendChild(newOpt);
+
+    let matchedExisting = false;
     for (const p of projs) {
       const opt = document.createElement("option");
       opt.value = p.id;
       opt.textContent = p.name;
-      if (p.id === curPid) opt.selected = true;
+      if (p.id === curPid) {
+        opt.selected = true;
+        matchedExisting = true;
+      }
       sel.appendChild(opt);
     }
+    if (!matchedExisting && projs.length > 0) {
+      sel.value = projs[0].id;
+    } else if (!projs.length) {
+      sel.value = "__NEW__";
+    }
+    syncNewProjectRow();
   } catch (_) {}
 }
 
@@ -172,12 +212,15 @@ async function previewBibFile() {
 async function executeImport() {
   const targetSel = $("v41BibTargetProject");
   const folderInp = $("v41BibFolderInput");
+  const newProjInp = $("v41BibNewProjectName");
   const btn = $("btnV41BibDoImport");
   const pid = targetSel ? targetSel.value : "";
   if (!pid) {
-    toast("请先选择目标项目书库", true);
+    toast("请选择目标研究项目或新建研究项目", true);
     return;
   }
+  const isNewProj = pid === "__NEW__";
+  const createProjName = isNewProj && newProjInp ? newProjInp.value.trim() : "";
   const folderName = folderInp ? folderInp.value.trim() : "";
   const pdfCheck = $("v41BibImportPdfCheck");
   const importPdfs = Boolean(pdfCheck && pdfCheck.checked);
@@ -192,6 +235,7 @@ async function executeImport() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           project_id: pid,
+          create_project_name: createProjName,
           db_path: pathInput ? pathInput.value.trim() : "",
           collection_id: colSel ? colSel.value : "all",
           folder_name: folderName,
@@ -207,6 +251,7 @@ async function executeImport() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           project_id: pid,
+          create_project_name: createProjName,
           text,
           filename: _bibFileName,
           folder_name: folderName,
@@ -217,13 +262,13 @@ async function executeImport() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "导入失败");
     const pdfPart = importPdfs ? `，复制 PDF 附件 ${data.pdfs_imported || 0} 份` : "";
-    toast(`导入完成：新增 ${data.imported} 条${pdfPart}，跳过重复 ${data.skipped_duplicates} 条`);
+    const projPrefix = data.created_project ? `已新建项目「${data.created_project.name}」并导入：` : "导入完成：";
+    toast(`${projPrefix}新增 ${data.imported} 条${pdfPart}，跳过重复 ${data.skipped_duplicates} 条`);
     closeBibModal();
-    if (typeof window.loadDocuments === "function") {
+    if (typeof window.doculabRefreshAfterBibImport === "function") {
+      await window.doculabRefreshAfterBibImport(data.project_id || "", Boolean(data.created_project));
+    } else if (typeof window.loadDocuments === "function") {
       window.loadDocuments();
-    } else {
-      const sel = document.getElementById("projectSelect");
-      if (sel) sel.dispatchEvent(new Event("change"));
     }
   } catch (err) {
     toast(`导入失败：${err.message}`, true);
@@ -246,6 +291,8 @@ function switchBibTab(tab) {
 async function openBibModal() {
   const modal = $("v41BibImportModal");
   if (!modal) return;
+  const newProjInp = $("v41BibNewProjectName");
+  if (newProjInp) { newProjInp.value = ""; newProjInp.dataset.userEdited = ""; }
   modal.classList.remove("hidden");
   await populateProjectTargets();
   if (!_zoteroProbeData) {
@@ -261,6 +308,19 @@ function closeBibModal() {
 function bindBibImportEvents() {
   const openBtn = $("btnOpenBibImport");
   if (openBtn) openBtn.addEventListener("click", openBibModal);
+
+  const targetSel = $("v41BibTargetProject");
+  if (targetSel) targetSel.addEventListener("change", syncNewProjectRow);
+
+  const newProjInp = $("v41BibNewProjectName");
+  if (newProjInp) {
+    newProjInp.addEventListener("input", () => {
+      newProjInp.dataset.userEdited = newProjInp.value.trim() ? "1" : "";
+    });
+  }
+
+  const colSel = $("v41ZoteroCollectionSelect");
+  if (colSel) colSel.addEventListener("change", autoSuggestNewProjectName);
 
   const closeBtn = $("btnV41BibClose");
   if (closeBtn) closeBtn.addEventListener("click", closeBibModal);
@@ -298,6 +358,7 @@ function bindBibImportEvents() {
       const file = fInput.files && fInput.files[0];
       if (!file) return;
       _bibFileName = file.name || "";
+      autoSuggestNewProjectName();
       const reader = new FileReader();
       reader.onload = () => {
         _bibFileText = String(reader.result || "");

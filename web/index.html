@@ -74,8 +74,7 @@
         <button class="nav-item" data-view="obsidian"><svg class="ui-ic"><use href="#ic-sync"/></svg><span>知识同步</span></button>
         <button class="nav-item" data-view="writer"><svg class="ui-ic"><use href="#ic-edit"/></svg><span>论文写作</span></button>
         <button class="nav-item" data-view="providers"><svg class="ui-ic"><use href="#ic-sliders"/></svg><span>平台设置</span></button>
-        <div class="dl-nav-sep" aria-hidden="true"></div>
-        <button type="button" class="dl-nav-tool" id="btnOpenBibImport" title="从本机 Zotero 或 EndNote / RIS / BibTeX 一键导入书目"><svg class="ui-ic"><use href="#ic-download"/></svg><span>导入书目</span></button>
+
       </nav>
 
       <div class="nav-footer">
@@ -448,7 +447,7 @@
       <section class="view" id="view-projects">
         <header class="topbar">
           <div class="topbar-left"><h2 class="view-title">项目记忆库</h2></div>
-          <div class="topbar-right"><button class="btn btn-primary" id="btnCreateProject"><svg class="ui-ic ui-ic-sm"><use href="#ic-plus"/></svg>新建研究项目</button></div>
+          <div class="topbar-right"><button type="button" class="btn btn-soft" id="btnOpenBibImport" title="从本机 Zotero 或 EndNote / RIS / BibTeX 导入外部书库，支持新建或导入到现有项目"><svg class="ui-ic ui-ic-sm"><use href="#ic-download"/></svg>导入外部书库</button><button class="btn btn-primary" id="btnCreateProject"><svg class="ui-ic ui-ic-sm"><use href="#ic-plus"/></svg>新建研究项目</button></div>
         </header>
 
         <div class="projects-layout">
@@ -667,9 +666,9 @@
                 <input type="checkbox" id="writerFirstIndent" checked />
                 <span>首行缩进两格</span>
               </label>
-              <label class="writer-typo-check" title="连续引用同一文献时自动合并为「同前引」或「Ibid.」，非连续重复引用自动转为规范简写">
+              <label class="writer-typo-check" title="中文连续引用同一文献自动用「同前引」，外文重复引用按 Chicago 18th 规范自动转为短注">
                 <input type="checkbox" id="writerAutoIbid" checked />
-                <span>自动同前引 / Ibid.</span>
+                <span>自动同前引 / 短注</span>
               </label>
             </div>
 
@@ -2001,19 +2000,25 @@
     <div class="dl-dialog-card dl-bib-dialog">
       <div class="dl-dialog-head">
         <div class="dl-dialog-head-text">
-          <h3 id="v41BibModalTitle">导入外部书目</h3>
-          <div class="dl-dialog-sub">只读接入 Zotero 或导入 EndNote / RIS / BibTeX，自动按题名与 DOI 去重</div>
+          <h3 id="v41BibModalTitle">导入外部书库</h3>
+          <div class="dl-dialog-sub">只读接入 Zotero 或导入 EndNote / RIS / BibTeX，支持新建研究项目或并入现有项目</div>
         </div>
         <button type="button" class="dl-dialog-close" id="btnV41BibClose" aria-label="关闭" title="关闭">✕</button>
       </div>
       <div class="dl-bib-target-row">
         <label class="dl-bib-field">
-          <span>目标项目书库</span>
+          <span>目标研究项目</span>
           <select id="v41BibTargetProject" class="dl-bib-select"></select>
         </label>
         <label class="dl-bib-field">
           <span>归入分类文件夹（可选）</span>
           <input type="text" id="v41BibFolderInput" class="dl-bib-input" placeholder="如：Zotero 书目 / 近代史参考" autocomplete="off" />
+        </label>
+      </div>
+      <div class="dl-bib-new-proj-row hidden" id="v41BibNewProjectRow">
+        <label class="dl-bib-field">
+          <span>新研究项目名称</span>
+          <input type="text" id="v41BibNewProjectName" class="dl-bib-input" placeholder="输入新项目名称（留空将自动按集合名或文件名命名）" autocomplete="off" />
         </label>
       </div>
       <div class="dl-bib-tabs" role="tablist">

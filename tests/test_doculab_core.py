@@ -2220,6 +2220,27 @@ class DocuLabCoreTestSuite(unittest.TestCase):
             self.assertEqual(imported_doc["doc_type"], "pdf")
             self.assertEqual(imported_doc["custom_folder"], "Zotero导入")
             self.assertTrue((_st.UPLOADS_DIR / imported_doc["file_relpath"]).is_file())
+            # 5. Create a brand-new research project while importing from Zotero & BibTeX
+            st_znew, _, znew = self._request(
+                "POST",
+                "/api/import/zotero/import",
+                {"project_id": "__NEW__", "create_project_name": "甲午外交专库", "db_path": zdb, "collection_id": 5, "import_pdfs": True},
+            )
+            self.assertEqual(st_znew, 200)
+            self.assertEqual(znew["imported"], 1)
+            self.assertEqual(znew["pdfs_imported"], 1)
+            self.assertEqual(znew["created_project"]["name"], "甲午外交专库")
+            self.assertIsNotNone(_st.get_project(znew["created_project"]["id"]))
+
+            st_bnew, _, bnew = self._request(
+                "POST",
+                "/api/import/bib/import",
+                {"project_id": "__NEW__", "create_project_name": "", "text": bib_txt, "filename": "TreatyPorts.bib"},
+            )
+            self.assertEqual(st_bnew, 200)
+            self.assertEqual(bnew["imported"], 1)
+            self.assertEqual(bnew["created_project"]["name"], "TreatyPorts")
+
 
 if __name__ == "__main__":
     unittest.main()

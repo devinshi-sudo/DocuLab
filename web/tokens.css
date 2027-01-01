@@ -774,3 +774,10 @@
   gap: 8px;
   margin-left: auto;
 }
+
+.dl-bib-new-proj-row {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+}
