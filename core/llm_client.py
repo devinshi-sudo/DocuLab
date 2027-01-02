@@ -108,6 +108,8 @@ def _diagnose_http_error(status_code: int, body: str, url: str) -> str:
     hint = ""
     if "10010" in snippet or "任务提交队列已满" in snippet:
         hint = "（接口配置与密钥正常！当前为飞桨免费公共算力池高峰排队已满，建议稍候几分钟再试，或临时从左下角切换主流视觉大模型）"
+    elif status_code == 400:
+        hint = "（请求参数不被该模型支持，常见原因：所选模型不支持图片视觉输入，或该模型锁定了 temperature 等参数）"
     elif status_code == 401:
         hint = "（API Key 无效、已过期或格式有误，请检查是否多复制了空格）"
     elif status_code == 403:
@@ -415,6 +417,38 @@ def fetch_remote_models(provider: Dict[str, Any], net_opts: Optional[Dict[str, A
     return models[:120]
 
 
+
+
+def _should_omit_temperature(model_id: str, base_url: str = "") -> bool:
+    """Return True for reasoning / fixed-temperature models whose API rejects custom temperature."""
+    low_mid = (model_id or "").strip().lower()
+    low_url = (base_url or "").strip().lower()
+    if any(low_mid.startswith(p) for p in ("o1", "o3", "o4", "gpt-5", "kimi-k2", "kimi-k3", "kimi-for-coding")):
+        return True
+    if "reasoner" in low_mid or "thinking" in low_mid:
+        return True
+    if low_mid.startswith("kimi-") and any(h in low_url for h in ("moonshot.cn", "moonshot.ai", "kimi.com", "kimi.ai")):
+        return True
+    return False
+
+
+def _is_kimi_k3_model(model_id: str) -> bool:
+    low_mid = (model_id or "").strip().lower()
+    return low_mid == "kimi-k3" or low_mid.startswith("kimi-k3.") or low_mid.startswith("kimi-k3-")
+
+
+def _supports_reasoning_effort(model_id: str) -> bool:
+    """Return True only for model families verified to support top-level reasoning_effort ('low'/'high')."""
+    low_mid = (model_id or "").strip().lower()
+    if _is_kimi_k3_model(low_mid):
+        return True
+    if low_mid in ("o1-mini", "o1-preview"):
+        return False
+    return any(
+        low_mid == p or low_mid.startswith(p + "-") or low_mid.startswith(p + ".")
+        for p in ("o1", "o3", "o4", "gpt-5")
+    )
+
 def call_llm(
     provider: Dict[str, Any],
     model_id: str,
@@ -426,6 +460,7 @@ def call_llm(
     max_tokens: int = 4096,
     timeout: int = 180,
     net_opts: Optional[Dict[str, Any]] = None,
+    reasoning_tier: Optional[str] = None,
 ) -> str:
     api_type = provider.get("api_type", "openai")
     api_key = (provider.get("api_key") or "").strip()
@@ -503,19 +538,38 @@ def call_llm(
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": user_content})
 
-    payload = {"model": model_id, "messages": messages}
-    low_mid = model_id.lower()
-    is_reasoning = any(low_mid.startswith(p) for p in ("o1", "o3", "o4", "gpt-5")) or "reasoner" in low_mid
-    if not is_reasoning:
+    payload: Dict[str, Any] = {"model": model_id, "messages": messages}
+    if not _should_omit_temperature(model_id, base_url):
         payload["temperature"] = temperature
+    norm_tier = (reasoning_tier or "").strip().lower()
+    if _supports_reasoning_effort(model_id):
+        if norm_tier in ("low", "high"):
+            payload["reasoning_effort"] = norm_tier
+        elif _is_kimi_k3_model(model_id):
+            # Kimi K3 series defaults to reasoning_effort="max"; default to "low" if caller did not specify a tier.
+            payload["reasoning_effort"] = "low"
 
     try:
         res = _http_json(url, method="POST", headers=headers, payload=payload, timeout=timeout, net_opts=net_opts)
     except RuntimeError as err:
-        # Automatic compatibility retry for strict OpenAI-compatible endpoints rejecting temperature or system role
-        if "HTTP 400" in str(err) and not image_b64:
-            minimal_payload = {"model": model_id, "messages": [{"role": "user", "content": f"{system_prompt}\n\n{user_text}".strip()}]}
-            res = _http_json(url, method="POST", headers=headers, payload=minimal_payload, timeout=timeout, net_opts=net_opts)
+        # Universal compatibility retry for strict OpenAI-compatible endpoints rejecting optional params
+        # (temperature / reasoning_effort) on BOTH text and multimodal vision requests.
+        if "HTTP 400" in str(err):
+            stripped_payload = {"model": model_id, "messages": messages}
+            if stripped_payload != payload:
+                try:
+                    res = _http_json(url, method="POST", headers=headers, payload=stripped_payload, timeout=timeout, net_opts=net_opts)
+                except RuntimeError:
+                    if not image_b64 and system_prompt:
+                        minimal_payload = {"model": model_id, "messages": [{"role": "user", "content": f"{system_prompt}\n\n{user_text}".strip()}]}
+                        res = _http_json(url, method="POST", headers=headers, payload=minimal_payload, timeout=timeout, net_opts=net_opts)
+                    else:
+                        raise
+            elif not image_b64 and system_prompt:
+                minimal_payload = {"model": model_id, "messages": [{"role": "user", "content": f"{system_prompt}\n\n{user_text}".strip()}]}
+                res = _http_json(url, method="POST", headers=headers, payload=minimal_payload, timeout=timeout, net_opts=net_opts)
+            else:
+                raise
         else:
             raise
 
@@ -1843,6 +1897,7 @@ def test_connection(
             max_tokens=16,
             timeout=25,
             net_opts=net_opts,
+            reasoning_tier="low",
         )
         ms = int((time.time() - t0) * 1000)
         return {
@@ -2160,6 +2215,7 @@ def run_ocr_and_optional_translate(
         temperature=0.15,
         max_tokens=8192,
         net_opts=net_opts,
+        reasoning_tier="low",
     )
     parsed = extract_json_from_text(raw)
     if not isinstance(parsed, dict):
@@ -2235,6 +2291,7 @@ def run_crop_ocr(
         temperature=0.1,
         max_tokens=2048,
         net_opts=net_opts,
+        reasoning_tier="low",
     )
     parsed = extract_json_from_text(raw)
     if not isinstance(parsed, dict):
@@ -2292,6 +2349,7 @@ def run_ocr_proofread(
         temperature=0.1,
         max_tokens=4096,
         net_opts=net_opts,
+        reasoning_tier="high",
     )
     parsed = extract_json_from_text(raw)
     by_id = {str(x.get("id")): x for x in parsed.get("segments", [])}
@@ -2374,6 +2432,7 @@ def run_parallel_translation(
         temperature=0.25,
         max_tokens=4096,
         net_opts=net_opts,
+        reasoning_tier="high",
     )
     parsed = extract_json_from_text(raw)
     trans_map = {str(item.get("id")): item for item in parsed.get("segments", [])}
@@ -2431,6 +2490,7 @@ def run_single_segment_polish(
         temperature=0.25,
         max_tokens=1500,
         net_opts=net_opts,
+        reasoning_tier="high",
     )
     parsed = extract_json_from_text(raw)
     return {
@@ -2475,6 +2535,7 @@ def run_entity_extraction(
         temperature=0.15,
         max_tokens=2048,
         net_opts=net_opts,
+        reasoning_tier="high",
     )
     parsed = extract_json_from_text(raw)
     return {
@@ -2537,6 +2598,7 @@ def run_document_qa(
         temperature=0.3,
         max_tokens=2048,
         net_opts=net_opts,
+        reasoning_tier="high",
     )
 
 
@@ -2579,6 +2641,7 @@ def run_extract_bib_from_image(
         temperature=0.1,
         max_tokens=1024,
         net_opts=net_opts,
+        reasoning_tier="low",
     )
     parsed = extract_json_from_text(raw)
     if not isinstance(parsed, dict):
@@ -2618,6 +2681,7 @@ def run_detect_image_orientation(
         temperature=0.0,
         max_tokens=160,
         net_opts=net_opts,
+        reasoning_tier="low",
     )
     parsed = extract_json_from_text(raw)
     rotate = 0
@@ -2704,14 +2768,13 @@ def run_suggest_glossary(
     raw = call_llm(
         provider=provider,
         model_id=model_id,
-        messages=[
-            {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
+        system_prompt=sys_prompt,
+        user_text=user_prompt,
         temperature=0.2,
         net_opts=net_opts,
+        reasoning_tier="high",
     )
-    parsed = _extract_json_from_text(raw)
+    parsed = extract_json_from_text(raw)
     items = parsed if isinstance(parsed, list) else (parsed.get("glossary") or parsed.get("terms") or parsed.get("items") or [] if isinstance(parsed, dict) else [])
     out: List[Dict[str, str]] = []
     seen = set(existing_sources)

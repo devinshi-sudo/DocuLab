@@ -2345,5 +2345,95 @@ class DocuLabCoreTestSuite(unittest.TestCase):
         self.assertEqual(len(fp), 16)
         self.assertTrue(all(c in "0123456789abcdef" for c in fp))
 
+    def test_32_v41_kimi_k3_and_universal_400_retry(self):
+        """v4.1.0: Kimi K3 omits fixed temperature, sets reasoning_effort=low, and vision calls auto-heal HTTP 400."""
+        import json as _json
+        from unittest import mock as _mock
+        from core import llm_client
+
+        # 1. Presets include Moonshot Kimi with K3 models
+        presets = _json.loads((self.storage.RESOURCE_DIR / "core/presets.json").read_text(encoding="utf-8"))
+        ms_prov = next((p for p in presets["providers"] if p.get("id") == "moonshot"), None)
+        self.assertIsNotNone(ms_prov)
+        self.assertEqual(ms_prov["base_url"], "https://api.moonshot.cn/v1")
+        mids = {m["id"] for m in ms_prov["models"]}
+        self.assertTrue({"kimi-k3", "kimi-k3.1-pro", "kimi-k3.2-flash"}.issubset(mids))
+
+        # 2. Kimi K3 vision call omits temperature and sets reasoning_effort="low"
+        captured = []
+        def _fake_http_ok(url, method="POST", headers=None, payload=None, timeout=180, net_opts=None):
+            captured.append(dict(payload or {}))
+            return {"choices": [{"message": {"content": "OCR OK"}}]}
+
+        with _mock.patch.object(llm_client, "_http_json", side_effect=_fake_http_ok):
+            out = llm_client.call_llm(
+                provider={"api_type": "openai", "base_url": "https://api.moonshot.cn/v1", "api_key": "sk-test"},
+                model_id="kimi-k3.2-flash",
+                system_prompt="You are an OCR engine.",
+                user_text="Transcribe this page.",
+                image_b64="ZmFrZQ==",
+                image_mime="image/png",
+                temperature=0.1,
+            )
+        self.assertEqual(out, "OCR OK")
+        self.assertEqual(len(captured), 1)
+        self.assertNotIn("temperature", captured[0])
+        self.assertEqual(captured[0].get("reasoning_effort"), "low")
+
+        # 3. Any unknown future vision model rejecting temperature with HTTP 400 auto-heals while preserving image
+        attempts = []
+        def _fake_http_400_then_ok(url, method="POST", headers=None, payload=None, timeout=180, net_opts=None):
+            attempts.append(dict(payload or {}))
+            if "temperature" in (payload or {}):
+                raise RuntimeError("HTTP 400 | invalid temperature: only 1 is allowed")
+            return {"choices": [{"message": {"content": "HEALED VISION OK"}}]}
+
+        with _mock.patch.object(llm_client, "_http_json", side_effect=_fake_http_400_then_ok):
+            out2 = llm_client.call_llm(
+                provider={"api_type": "openai", "base_url": "https://api.future-llm.example/v1", "api_key": "sk-x"},
+                model_id="future-vision-v9",
+                system_prompt="OCR",
+                user_text="Read image",
+                image_b64="ZmFrZQ==",
+                image_mime="image/jpeg",
+                temperature=0.2,
+            )
+        self.assertEqual(out2, "HEALED VISION OK")
+        self.assertEqual(len(attempts), 2)
+        self.assertIn("temperature", attempts[0])
+        self.assertNotIn("temperature", attempts[1])
+        # Multimodal image_url content must be preserved intact on retry
+        user_msg = attempts[1]["messages"][-1]["content"]
+        self.assertIsInstance(user_msg, list)
+        self.assertEqual(user_msg[0]["type"], "image_url")
+
+        # 4. reasoning_tier='high' maps to reasoning_effort='high' on Kimi K3, but is omitted on GPT-4o / Qwen
+        tier_caps = []
+        def _fake_tier(url, method="POST", headers=None, payload=None, timeout=180, net_opts=None):
+            tier_caps.append(dict(payload or {}))
+            return {"choices": [{"message": {"content": "OK"}}]}
+
+        with _mock.patch.object(llm_client, "_http_json", side_effect=_fake_tier):
+            llm_client.call_llm(
+                provider={"api_type": "openai", "base_url": "https://api.moonshot.cn/v1", "api_key": "sk-k"},
+                model_id="kimi-k3.1-pro",
+                system_prompt="Translate",
+                user_text="Hello",
+                temperature=0.25,
+                reasoning_tier="high",
+            )
+            llm_client.call_llm(
+                provider={"api_type": "openai", "base_url": "https://api.openai.com/v1", "api_key": "sk-o"},
+                model_id="gpt-4o",
+                system_prompt="Translate",
+                user_text="Hello",
+                temperature=0.25,
+                reasoning_tier="high",
+            )
+        self.assertEqual(tier_caps[0].get("reasoning_effort"), "high")
+        self.assertNotIn("temperature", tier_caps[0])
+        self.assertNotIn("reasoning_effort", tier_caps[1])
+        self.assertEqual(tier_caps[1].get("temperature"), 0.25)
+
 if __name__ == "__main__":
     unittest.main()

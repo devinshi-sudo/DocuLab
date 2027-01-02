@@ -981,6 +981,12 @@ input:checked + .slider:before { transform: translateX(18px); }
   transition: background 0.14s ease;
 }
 .toast-close:hover { background: rgba(255, 255, 255, 0.3); }
+.toast-copy {
+  flex-shrink: 0; padding: 2px 7px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14); color: #ffffff; font-size: 11px; line-height: 1.3; cursor: pointer;
+  transition: background 0.14s ease;
+}
+.toast-copy:hover { background: rgba(255, 255, 255, 0.28); }
 .toast.success { background: var(--success); }
 .toast.error { background: var(--danger); box-shadow: 0 12px 30px rgba(185, 28, 28, 0.28); }
 .toast.error .toast-dot { background: #fff5f5; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28); }

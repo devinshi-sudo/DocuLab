@@ -155,10 +155,29 @@ function toast(msg, type = "info", durationMs = null) {
 
   el.appendChild(dot);
   el.appendChild(text);
+  if (type === "error" && String(msg || "").length > 20) {
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "toast-copy";
+    copyBtn.title = "复制完整报错信息";
+    copyBtn.textContent = "复制";
+    copyBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const raw = String(msg || "");
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(raw).then(() => {
+          copyBtn.textContent = "已复制";
+          setTimeout(() => { copyBtn.textContent = "复制"; }, 1800);
+        }).catch(() => {});
+      }
+    });
+    el.appendChild(copyBtn);
+  }
   el.appendChild(closeBtn);
   container.appendChild(el);
 
-  const defaultMs = type === "error" ? 10000 : 4200;
+  const isDetailedErr = type === "error" && (/HTTP\s+\d{3}/i.test(String(msg || "")) || String(msg || "").length > 35);
+  const defaultMs = isDetailedErr ? 20000 : (type === "error" ? 12000 : 4200);
   const ttl = typeof durationMs === "number" ? durationMs : defaultMs;
   let timer = null;
   let closed = false;
